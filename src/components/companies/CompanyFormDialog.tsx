@@ -20,7 +20,7 @@ import {
 } from "@/lib/company-api";
 
 interface CountryOption { id: number; name: string; code?: string | null; is_active?: boolean }
-interface StateOption { id: number; name: string; country: number; is_active?: boolean }
+interface StateOption { id: number; name: string; iso_code?: string | null; country: number; is_active?: boolean }
 interface CityOption { id: number; name: string; state: number; is_active?: boolean }
 
 interface CompanyFormDialogProps {
@@ -48,6 +48,8 @@ export function CompanyFormDialog({ open, onOpenChange, company, onSaved }: Comp
   const [selectedState, setSelectedState] = useState<number | "">(company?.state ?? "");
   const [selectedCity, setSelectedCity] = useState<number | "">(company?.city ?? "");
   const [loadingLocations, setLoadingLocations] = useState(false);
+  const [loadingStates, setLoadingStates] = useState(false);
+  const [loadingCities, setLoadingCities] = useState(false);
 
   useEffect(() => {
     setError(undefined);
@@ -57,21 +59,14 @@ export function CompanyFormDialog({ open, onOpenChange, company, onSaved }: Comp
     async function loadLocations() {
       setLoadingLocations(true);
       try {
-        const [countryResponse, stateResponse, cityResponse] = await Promise.all([
-          request<CountryOption[] | { results: CountryOption[] }>('/countries/'),
-          request<StateOption[] | { results: StateOption[] }>('/states/'),
-          request<CityOption[] | { results: CityOption[] }>('/cities/'),
-        ]);
+        const countryResponse = await request<CountryOption[] | { results: CountryOption[] }>('/countries/');
 
         if (cancelled) return;
 
         const countryList = unwrapListResponse(countryResponse);
-        const stateList = unwrapListResponse(stateResponse);
-        const cityList = unwrapListResponse(cityResponse);
-
         setCountries(countryList);
-        setStates(stateList);
-        setCities(cityList);
+        setStates([]);
+        setCities([]);
         setSelectedCountry(company?.country ?? "");
         setSelectedState(company?.state ?? "");
         setSelectedCity(company?.city ?? "");
@@ -89,6 +84,31 @@ export function CompanyFormDialog({ open, onOpenChange, company, onSaved }: Comp
       cancelled = true;
     };
   }, [open, company]);
+
+  useEffect(() => {
+    setStates([]);
+    setCities([]);
+    if (!open || selectedCountry === "") return;
+    let cancelled = false;
+    setLoadingStates(true);
+    request<StateOption[] | { results: StateOption[] }>(`/countries/${selectedCountry}/states/`)
+      .then((response) => { if (!cancelled) setStates(unwrapListResponse(response)); })
+      .catch((loadError) => { if (!cancelled) toast.error(loadError instanceof Error ? loadError.message : "Could not load states"); })
+      .finally(() => { if (!cancelled) setLoadingStates(false); });
+    return () => { cancelled = true; };
+  }, [open, selectedCountry]);
+
+  useEffect(() => {
+    setCities([]);
+    if (!open || selectedState === "") return;
+    let cancelled = false;
+    setLoadingCities(true);
+    request<CityOption[] | { results: CityOption[] }>(`/states/${selectedState}/cities/`)
+      .then((response) => { if (!cancelled) setCities(unwrapListResponse(response)); })
+      .catch((loadError) => { if (!cancelled) toast.error(loadError instanceof Error ? loadError.message : "Could not load cities"); })
+      .finally(() => { if (!cancelled) setLoadingCities(false); });
+    return () => { cancelled = true; };
+  }, [open, selectedState]);
 
   const filteredStates = useMemo(
     () => states.filter((state) => (selectedCountry === "" ? true : state.country === Number(selectedCountry))),
@@ -183,9 +203,9 @@ export function CompanyFormDialog({ open, onOpenChange, company, onSaved }: Comp
                   setSelectedState(nextState);
                   setSelectedCity("");
                 }}
-                disabled={loadingLocations || !filteredStates.length}
+                disabled={loadingLocations || loadingStates || !filteredStates.length}
               >
-                <option value="">Select state</option>
+                <option value="">{loadingStates ? "Loading states…" : "Select state"}</option>
                 {filteredStates.map((state) => (
                   <option key={state.id} value={state.id}>
                     {state.name}
@@ -200,9 +220,9 @@ export function CompanyFormDialog({ open, onOpenChange, company, onSaved }: Comp
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 value={selectedCity}
                 onChange={(event) => setSelectedCity(event.target.value === "" ? "" : Number(event.target.value))}
-                disabled={loadingLocations || !filteredCities.length}
+                disabled={loadingLocations || loadingCities || !filteredCities.length}
               >
-                <option value="">Select city</option>
+                <option value="">{loadingCities ? "Loading cities…" : "Select city"}</option>
                 {filteredCities.map((city) => (
                   <option key={city.id} value={city.id}>
                     {city.name}

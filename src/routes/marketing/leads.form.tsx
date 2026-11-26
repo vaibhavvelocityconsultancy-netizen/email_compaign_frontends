@@ -24,9 +24,11 @@ import {
   listCompanyContacts,
   listCountries,
   listStates,
+  searchCountries,
   updateCompany,
   updateCompanyContact,
   type Company,
+  type Country,
 } from "@/lib/company-api";
 
 export const Route = createFileRoute("/marketing/leads/form")({
@@ -238,13 +240,53 @@ function LeadFormPage() {
   const [companySuggestionsOpen, setCompanySuggestionsOpen] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
   const [companyCreating, setCompanyCreating] = useState(false);
-  const [countryOptions, setCountryOptions] = useState<Array<{ id: number; name: string }>>([]);
-  const [stateOptions, setStateOptions] = useState<Array<{ id: number; name: string; country: number }>>([]);
-  const [cityOptions, setCityOptions] = useState<Array<{ id: number; name: string; state: number }>>([]);
+  const [countrySuggestionsOpen, setCountrySuggestionsOpen] = useState(false);
+  const [stateSuggestionsOpen, setStateSuggestionsOpen] = useState(false);
+  const [citySuggestionsOpen, setCitySuggestionsOpen] = useState(false);
+  const [countrySearchLoading, setCountrySearchLoading] = useState(false);
   const [categoryNameDraft, setCategoryNameDraft] = useState("");
   const [categoryCreatorOpen, setCategoryCreatorOpen] = useState(false);
   // Snapshot of the last loaded values, used to show "Unsaved changes".
   const [baseline, setBaseline] = useState(() => JSON.stringify(emptyLead()));
+
+  const countriesQuery = useQuery({
+    queryKey: ["location-countries"],
+    queryFn: listCountries,
+    staleTime: Infinity,
+  });
+  const countryOptions = countriesQuery.data ?? [];
+  const loadingCountries = countriesQuery.isLoading;
+  const selectedCountry = countryOptions.find(
+    (country) =>
+      Boolean(country.code) &&
+      country.name.trim().toLowerCase() === form.company_country.trim().toLowerCase(),
+  );
+  const statesQuery = useQuery({
+    queryKey: ["location-states", selectedCountry?.id],
+    queryFn: () => listStates(selectedCountry!.id),
+    enabled: Boolean(selectedCountry),
+    staleTime: Infinity,
+  });
+  const stateOptions = statesQuery.data ?? [];
+  const loadingStates = statesQuery.isLoading;
+  const selectedState = stateOptions.find(
+    (state) =>
+      state.name.trim().toLowerCase() === form.company_state.trim().toLowerCase() &&
+      state.country === selectedCountry?.id,
+  );
+  const citiesQuery = useQuery({
+    queryKey: ["location-cities", selectedState?.id],
+    queryFn: () => listCities(selectedState!.id),
+    enabled: Boolean(selectedState),
+    staleTime: Infinity,
+  });
+  const cityOptions = citiesQuery.data ?? [];
+  const loadingCities = citiesQuery.isLoading;
+  const selectedCity = cityOptions.find(
+    (city) =>
+      city.name.trim().toLowerCase() === form.company_city.trim().toLowerCase() &&
+      city.state === selectedState?.id,
+  );
 
   const companyQuery = useQuery({
     queryKey: ["companies"],
@@ -265,27 +307,50 @@ function LeadFormPage() {
   const statusOptions = leadOptions.status as Array<LeadChoiceOption & { dot?: string }>;
 
   useEffect(() => {
-    let mounted = true;
-    async function loadMasterOptions() {
-      try {
-        const [countries, states, cities] = await Promise.all([
-          listCountries(),
-          listStates(),
-          listCities(),
-        ]);
-        if (!mounted) return;
-        setCountryOptions(countries);
-        setStateOptions(states);
-        setCityOptions(cities);
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Could not load master data");
-      }
+    if (countriesQuery.error) {
+      toast.error(countriesQuery.error.message || "Could not load saved countries");
     }
-    void loadMasterOptions();
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  }, [countriesQuery.error]);
+
+  useEffect(() => {
+    if (statesQuery.error) {
+      toast.error(statesQuery.error.message || "Could not load states");
+    }
+  }, [statesQuery.error]);
+
+  useEffect(() => {
+    if (citiesQuery.error) {
+      toast.error(citiesQuery.error.message || "Could not load cities");
+    }
+  }, [citiesQuery.error]);
+
+  const searchCountry = async () => {
+    const query = form.company_country.trim();
+    if (!query || (selectedCountry && selectedCountry.code)) return;
+
+    setCountrySearchLoading(true);
+    try {
+      const matches = await searchCountries(query);
+      if (!matches.length) {
+        toast.error(`No country found for "${query}".`);
+        return;
+      }
+
+      queryClient.setQueryData<Country[]>(["location-countries"], (current = []) => {
+        const countriesById = new Map<number, Country>();
+        current.forEach((country) => countriesById.set(country.id, country));
+        matches.forEach((country) => countriesById.set(country.id, country));
+        return [...countriesById.values()].sort((first, second) =>
+          first.name.localeCompare(second.name),
+        );
+      });
+      setCountrySuggestionsOpen(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not search countries");
+    } finally {
+      setCountrySearchLoading(false);
+    }
+  };
 
   const leadQuery = useQuery({
     queryKey: ["lead", leadId],
@@ -516,7 +581,16 @@ function LeadFormPage() {
     form.followup_date && form.followup_date < form.enquiry_date
       ? "Follow-up can't be before the enquiry date."
       : null;
-  const canSubmit = !saveMutation.isPending && !followupError;
+  const canSubmit =
+    !saveMutation.isPending &&
+    !loadingCountries &&
+    !countrySearchLoading &&
+    !(form.company_country.trim() && !selectedCountry) &&
+    !(form.company_state.trim() && !selectedState) &&
+    !(form.company_city.trim() && !selectedCity) &&
+    !loadingStates &&
+    !loadingCities &&
+    !followupError;
   const goBack = () => navigate({ to: "/marketing/leads" });
 
   if (leadId && leadQuery.isLoading) return <LeadFormSkeleton />;
@@ -537,10 +611,19 @@ function LeadFormPage() {
     );
   }
 
-  const selectedCountry = countryOptions.find((country) => country.name === form.company_country);
-  const selectedState = stateOptions.find((state) => state.name === form.company_state);
   const filteredStates = stateOptions.filter((state) => !selectedCountry || state.country === selectedCountry.id);
   const filteredCities = cityOptions.filter((city) => !selectedState || city.state === selectedState.id);
+  const countrySearchMatches = countryOptions.filter((country) =>
+    country.name.toLowerCase().includes(form.company_country.trim().toLowerCase()),
+  ).slice(0, 50);
+  const stateSearchMatches = filteredStates.filter((state) =>
+    state.name.toLowerCase().includes(form.company_state.trim().toLowerCase()),
+  ).slice(0, 50);
+  const citySearchMatches = filteredCities.filter((city) =>
+    city.name.toLowerCase().includes(form.company_city.trim().toLowerCase()),
+  ).slice(0, 50);
+  const countryNeedsLookup = !selectedCountry || !selectedCountry.code;
+  const countryCanSearch = form.company_country.trim().length >= 2;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -643,7 +726,17 @@ function LeadFormPage() {
                 type="button"
                 onClick={() => void saveCompanyToMaster()}
                 className="inline-flex items-center rounded-md border border-brand/50 bg-brand/10 px-3 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-brand/15 disabled:opacity-60"
-                disabled={companyCreating || !form.company_name.trim()}
+                disabled={
+                  companyCreating ||
+                  countrySearchLoading ||
+                  loadingCountries ||
+                  loadingStates ||
+                  loadingCities ||
+                  Boolean(form.company_country.trim() && !selectedCountry) ||
+                  Boolean(form.company_state.trim() && !selectedState) ||
+                  Boolean(form.company_city.trim() && !selectedCity) ||
+                  !form.company_name.trim()
+                }
               >
                 {companyCreating ? "Saving…" : selectedCompanyId ? "Update company" : "Add company"}
               </button>
@@ -661,50 +754,152 @@ function LeadFormPage() {
                 className={`${controlClass} h-auto py-2`}
               />
             </Field>
-            <Field label="Country">
-              <select
-                value={form.company_country || ""}
-                onChange={(event) => {
-                  update("company_country", event.target.value);
-                  update("company_state", "");
-                  update("company_city", "");
-                }}
-                className={controlClass}
-              >
-                <option value="">Select country</option>
-                {countryOptions.map((country) => (
-                  <option key={country.id} value={country.name}>{country.name}</option>
-                ))}
-              </select>
-            </Field>
+            <div className="grid gap-1.5">
+              <Field label="Country">
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={form.company_country || ""}
+                    disabled={loadingCountries}
+                    onFocus={() => setCountrySuggestionsOpen(true)}
+                    onBlur={() => setTimeout(() => setCountrySuggestionsOpen(false), 150)}
+                    onChange={(event) => {
+                      update("company_country", event.target.value);
+                      update("company_state", "");
+                      update("company_city", "");
+                      setCountrySuggestionsOpen(true);
+                    }}
+                    placeholder={loadingCountries ? "Loading saved countries..." : "Search or select a country"}
+                    className={controlClass}
+                  />
+                  {countrySuggestionsOpen && countrySearchMatches.length > 0 && (
+                    <div
+                      id="lead-country-suggestions"
+                      className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-popover p-1 shadow-lg"
+                    >
+                      {countrySearchMatches.map((country) => (
+                        <button
+                          key={country.id}
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            update("company_country", country.name);
+                            update("company_state", "");
+                            update("company_city", "");
+                            setCountrySuggestionsOpen(false);
+                          }}
+                          className="flex w-full rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted"
+                        >
+                          {country.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Field>
+              {form.company_country.trim() && countryNeedsLookup && (
+                <button
+                  type="button"
+                  onClick={() => void searchCountry()}
+                  disabled={loadingCountries || countrySearchLoading || !countryCanSearch}
+                  className="mt-2 text-xs font-medium text-brand hover:underline disabled:opacity-60"
+                >
+                  {countrySearchLoading ? "Searching countries..." : "Search all countries"}
+                </button>
+              )}
+              {form.company_country.trim().length === 1 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Enter at least 2 characters to search.
+                </p>
+              )}
+            </div>
             <Field label="State">
-              <select
-                value={form.company_state || ""}
-                onChange={(event) => {
-                  update("company_state", event.target.value);
-                  update("company_city", "");
-                }}
-                className={controlClass}
-                disabled={!selectedCountry}
-              >
-                <option value="">Select state</option>
-                {filteredStates.map((state) => (
-                  <option key={state.id} value={state.name}>{state.name}</option>
-                ))}
-              </select>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={form.company_state || ""}
+                  onChange={(event) => {
+                    update("company_state", event.target.value);
+                    update("company_city", "");
+                    setStateSuggestionsOpen(true);
+                  }}
+                  onFocus={() => setStateSuggestionsOpen(true)}
+                  onBlur={() => setTimeout(() => setStateSuggestionsOpen(false), 150)}
+                  aria-autocomplete="list"
+                  aria-expanded={stateSuggestionsOpen && stateSearchMatches.length > 0}
+                  className={controlClass}
+                  disabled={!selectedCountry || loadingStates}
+                  placeholder={loadingStates ? "Loading states..." : "Search or select a state"}
+                />
+                {stateSuggestionsOpen && stateSearchMatches.length > 0 && (
+                  <div
+                    id="lead-state-suggestions"
+                    className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-popover p-1 shadow-lg"
+                  >
+                    {stateSearchMatches.map((state) => (
+                      <button
+                        key={state.id}
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          update("company_state", state.name);
+                          update("company_city", "");
+                          setStateSuggestionsOpen(false);
+                        }}
+                        className="flex w-full rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted"
+                      >
+                        {state.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {selectedCountry && form.company_state.trim() && !loadingStates && !stateSearchMatches.length && (
+                <p className="mt-1 text-xs text-muted-foreground">No matching states.</p>
+              )}
             </Field>
             <Field label="City">
-              <select
-                value={form.company_city || ""}
-                onChange={(event) => update("company_city", event.target.value)}
-                className={controlClass}
-                disabled={!selectedState}
-              >
-                <option value="">Select city</option>
-                {filteredCities.map((city) => (
-                  <option key={city.id} value={city.name}>{city.name}</option>
-                ))}
-              </select>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={form.company_city || ""}
+                  onChange={(event) => {
+                    update("company_city", event.target.value);
+                    setCitySuggestionsOpen(true);
+                  }}
+                  onFocus={() => setCitySuggestionsOpen(true)}
+                  onBlur={() => setTimeout(() => setCitySuggestionsOpen(false), 150)}
+                  aria-autocomplete="list"
+                  aria-expanded={citySuggestionsOpen && citySearchMatches.length > 0}
+                  className={controlClass}
+                  disabled={!selectedState || loadingCities}
+                  placeholder={loadingCities ? "Loading cities..." : "Search or select a city"}
+                />
+                {citySuggestionsOpen && citySearchMatches.length > 0 && (
+                  <div
+                    id="lead-city-suggestions"
+                    className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-lg border border-line bg-popover p-1 shadow-lg"
+                  >
+                    {citySearchMatches.map((city) => (
+                      <button
+                        key={city.id}
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          update("company_city", city.name);
+                          setCitySuggestionsOpen(false);
+                        }}
+                        className="flex w-full rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted"
+                      >
+                        {city.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {selectedState && form.company_city.trim() && !loadingCities && !citySearchMatches.length && (
+                <p className="mt-1 text-xs text-muted-foreground">No matching cities.</p>
+              )}
             </Field>
             <Field label="Pincode">
               <input

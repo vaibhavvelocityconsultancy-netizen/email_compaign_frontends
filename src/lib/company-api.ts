@@ -95,14 +95,20 @@ export function listCountries(): Promise<Country[]> {
   );
 }
 
-export function listStates(): Promise<State[]> {
-  return request<State[] | { results: State[] }>("/states/").then((response) =>
+export function searchCountries(query: string): Promise<Country[]> {
+  return request<Country[] | { results: Country[] }>(
+    `/countries/?search=${encodeURIComponent(query)}`,
+  ).then((response) => (Array.isArray(response) ? response : response.results));
+}
+
+export function listStates(countryId: number): Promise<State[]> {
+  return request<State[] | { results: State[] }>(`/countries/${countryId}/states/`).then((response) =>
     Array.isArray(response) ? response : response.results,
   );
 }
 
-export function listCities(): Promise<City[]> {
-  return request<City[] | { results: City[] }>("/cities/").then((response) =>
+export function listCities(stateId: number): Promise<City[]> {
+  return request<City[] | { results: City[] }>(`/states/${stateId}/cities/`).then((response) =>
     Array.isArray(response) ? response : response.results,
   );
 }
