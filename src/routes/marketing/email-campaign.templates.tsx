@@ -45,8 +45,8 @@ const CHANNEL_OPTIONS = [
   { value: "whatsapp", label: "WhatsApp" },
 ];
 
-const EMAIL_VARIABLES = ["name", "First Name", "company_name", "city", "enquiry_for", "enquiry_date", "product_name", "your_name"];
-const WHATSAPP_VARIABLES = ["name", "first name", "company_name", "city", "enquiry_for", "product_name", "your_name", "1", "2", "3", "4"];
+const EMAIL_VARIABLES = ["name", "First Name", "company_name", "city", "state", "country", "enquiry_for", "enquiry_date", "product_name", "your_name"];
+const WHATSAPP_VARIABLES = ["name", "first name", "company_name", "city", "state", "country", "enquiry_for", "product_name", "your_name", "1", "2", "3", "4"];
 
 const normalizeVariableName = (name: string) => name.trim().toLowerCase().replace(/[\s_-]+/g, "");
 
@@ -415,12 +415,12 @@ function TemplatesPage() {
       },
 
       {
-        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{First Name}}, {{company_name}}, {{city}}, {{enquiry_for}}, {{enquiry_date}}, {{product_name}}, {{your_name}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
+        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{First Name}}, {{company_name}}, {{city}}, {{state}}, {{country}}, {{enquiry_for}}, {{enquiry_date}}, {{product_name}}, {{your_name}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
         type: "rich-text",
         hidden: hideForWhatsApp,
       },
       {
-        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{first name}}, {{company_name}}, {{city}}, {{enquiry_for}}, {{product_name}}, {{your_name}}, and {{1}}–{{4}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
+        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{first name}}, {{company_name}}, {{city}}, {{state}}, {{country}}, {{enquiry_for}}, {{product_name}}, {{your_name}}, and {{1}}–{{4}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
         hidden: hideForEmail,
       },
 
