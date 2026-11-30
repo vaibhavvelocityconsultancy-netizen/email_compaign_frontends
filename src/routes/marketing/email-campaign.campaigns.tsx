@@ -247,7 +247,21 @@ function CampaignsPage() {
     }
   }
 
-  const campaignsQuery = useQuery({ queryKey: ["campaigns"], queryFn: getBatches });
+  const campaignsQuery = useQuery({
+    queryKey: ["campaigns"],
+    queryFn: getBatches,
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (campaign) => campaign.status === "scheduled" || campaign.status === "sending",
+      )
+        ? 5_000
+        : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
+  const selectedCampaignData = selectedCampaign
+    ? campaignsQuery.data?.find((campaign) => campaign.id === selectedCampaign.id) ?? selectedCampaign
+    : null;
   const leadsQuery = useQuery({
     queryKey: ["leads"],
     queryFn: getLeads,
@@ -274,6 +288,12 @@ function CampaignsPage() {
     queryKey: ["campaign-leads", selectedCampaign?.id],
     queryFn: () => getBatchLeads(selectedCampaign!.id),
     enabled: Boolean(selectedCampaign),
+    refetchInterval:
+      selectedCampaignData?.status === "scheduled" || selectedCampaignData?.status === "sending"
+        ? 5_000
+        : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const emailLogsQuery = useQuery({ queryKey: ["logs"], queryFn: getEmailLogs });
   useEffect(() => {
@@ -286,8 +306,8 @@ function CampaignsPage() {
   }, [selectedCampaign]);
 
   const selectedCampaignLogs = useMemo<EmailLog[]>(
-    () => emailLogsQuery.data?.filter((log) => log.batchId === selectedCampaign?.id) ?? [],
-    [emailLogsQuery.data, selectedCampaign?.id],
+    () => emailLogsQuery.data?.filter((log) => log.batchId === selectedCampaignData?.id) ?? [],
+    [emailLogsQuery.data, selectedCampaignData?.id],
   );
   const visibleCampaignLeads = useMemo(
     () => (selectedLeadsQuery.data ?? []).filter((lead) =>
@@ -666,8 +686,6 @@ function CampaignsPage() {
   const [leadSearch, setLeadSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("all");
-  const [enquiryDateFilter, setEnquiryDateFilter] = useState("");
-  const [followupDateFilter, setFollowupDateFilter] = useState("");
   const [leadPage, setLeadPage] = useState(0);
 
   useEffect(() => {
@@ -693,8 +711,6 @@ function CampaignsPage() {
     setDraftDelayDuration("");
     setDraftDelayUnit("hours");
 
-    setEnquiryDateFilter("");
-    setFollowupDateFilter("");
     setLeadSearch("");
     setStatusFilter("all");
     setSourceFilter("all");
@@ -705,7 +721,7 @@ function CampaignsPage() {
 
   useEffect(() => {
     setLeadPage(0);
-  }, [leadSearch, statusFilter, sourceFilter, draftCategoryId, enquiryDateFilter, followupDateFilter]);
+  }, [leadSearch, statusFilter, sourceFilter, draftCategoryId]);
 
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
@@ -715,12 +731,9 @@ function CampaignsPage() {
       const matchesSource = sourceFilter === "all" || lead.source === sourceFilter;
       const matchesCategory = !draftCategoryId || String(lead.categoryId ?? "") === draftCategoryId;
 
-      const matchesEnquiryDate = !enquiryDateFilter || lead.enquiryDate === enquiryDateFilter;
-      const matchesFollowupDate = !followupDateFilter || lead.followupDate === followupDateFilter;
-
-      return matchesSearch && matchesStatus && matchesSource && matchesCategory && matchesEnquiryDate && matchesFollowupDate;
+      return matchesSearch && matchesStatus && matchesSource && matchesCategory;
     });
-  }, [leads, leadSearch, statusFilter, sourceFilter, draftCategoryId, enquiryDateFilter, followupDateFilter]);
+  }, [leads, leadSearch, statusFilter, sourceFilter, draftCategoryId]);
   const pageCount = Math.max(1, Math.ceil(filteredLeads.length / LEAD_PICKER_PAGE_SIZE));
   const currentLeadPage = Math.min(leadPage, pageCount - 1);
   const pageLeads = filteredLeads.slice(
@@ -907,7 +920,7 @@ function CampaignsPage() {
                 </div>
 
                 <div>
-                  <label className={labelClass} htmlFor="campaign-category">Category</label>
+                  <label className={labelClass} htmlFor="campaign-category">Lead category</label>
                   <div className="flex gap-2">
                     <div className="relative min-w-0 flex-1">
                       <Tag className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -935,6 +948,7 @@ function CampaignsPage() {
                       <Plus className="size-4" /> {showCategoryCreator ? "Close" : "New"}
                     </Button>
                   </div>
+                  <p className="mt-1 text-xs text-muted-foreground">Only leads from this category will be shown in Step 2.</p>
                   {showCategoryCreator && (
                     <div className="mt-2 flex gap-2 rounded-lg border border-dashed border-line bg-background/60 p-2">
                       <input
@@ -958,7 +972,7 @@ function CampaignsPage() {
 
                 <div>
                   <label className={labelClass} htmlFor="campaign-sequence">
-                    Sequence <span className="normal-case tracking-normal text-muted-foreground/70">(optional)</span>
+                    Follow-up sequence <span className="normal-case tracking-normal text-muted-foreground/70">(optional)</span>
                   </label>
                   <div className="relative">
                     <Workflow className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -971,13 +985,14 @@ function CampaignsPage() {
                       }}
                       className={`${selectClass} pl-9`}
                     >
-                      <option value="">No sequence — send a template manually</option>
+                      <option value="">No sequence — send one email only</option>
                       {sequencesQuery.isLoading && <option disabled>Loading sequences…</option>}
                       {sequences.map((sequence) => (
                         <option key={sequence.id} value={sequence.id}>{sequence.name}</option>
                       ))}
                     </select>
                   </div>
+                  <p className="mt-1 text-xs text-muted-foreground">A sequence sends several emails automatically, one after another.</p>
                   {sequencesQuery.isError && (
                     <p className="mt-1 text-xs text-destructive">{sequencesQuery.error.message}</p>
                   )}
@@ -985,21 +1000,20 @@ function CampaignsPage() {
 
                 {!draftSequenceId && !editingCampaign && (
                   <div className="md:col-span-2">
-                    <label className={labelClass} htmlFor="campaign-template">
-                      Email template <span className="normal-case tracking-normal text-muted-foreground/70">(optional · used for the campaign send)</span>
-                    </label>
+                    <label className={labelClass} htmlFor="campaign-template">Email to send</label>
                     <select
                       id="campaign-template"
                       value={draftTemplateId}
                       onChange={(event) => setDraftTemplateId(event.target.value)}
                       className={selectClass}
                     >
-                      <option value="">Create without sending</option>
+                      <option value="">Don't send yet — save as draft</option>
                       {templatesQuery.isLoading && <option disabled>Loading templates…</option>}
                       {categoryTemplates.map((template) => (
                         <option key={template.id} value={template.id}>{template.name}</option>
                       ))}
                     </select>
+                    <p className="mt-1 text-xs text-muted-foreground">Pick a template to send it to the selected leads. Leave empty to save a draft.</p>
                     {templatesQuery.isError && (
                       <p className="mt-1 text-xs text-destructive">{templatesQuery.error.message}</p>
                     )}
@@ -1015,16 +1029,16 @@ function CampaignsPage() {
 
                 {(!editingCampaign || editingCampaign.status === "scheduled") && (
                   <div className="md:col-span-2 rounded-lg border border-line bg-background/60 p-4">
-                    <label className={labelClass} htmlFor="campaign-schedule-type">When should this campaign start?</label>
+                    <label className={labelClass} htmlFor="campaign-schedule-type">When should it go out?</label>
                     <select
                       id="campaign-schedule-type"
                       value={draftScheduleType}
                       onChange={(event) => setDraftScheduleType(event.target.value as "now" | "at" | "delay")}
                       className={fieldClass}
                     >
-                      <option value="now">Send now</option>
-                      <option value="at">Schedule for a date and time</option>
-                      <option value="delay">Start after a delay</option>
+                      <option value="now">Right now</option>
+                      <option value="at">At a specific date and time</option>
+                      <option value="delay">After a delay (for example, in 2 days)</option>
                     </select>
                     {draftScheduleType === "at" && (
                       <div className="mt-3 max-w-sm">
@@ -1126,24 +1140,6 @@ function CampaignsPage() {
                     <option key={source} value={source}>{source}</option>
                   ))}
                 </select>
-                <div>
-                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Enquiry date</label>
-                  <input
-                    type="date"
-                    value={enquiryDateFilter}
-                    onChange={(event) => setEnquiryDateFilter(event.target.value)}
-                    className={fieldClass}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Follow-up date</label>
-                  <input
-                    type="date"
-                    value={followupDateFilter}
-                    onChange={(event) => setFollowupDateFilter(event.target.value)}
-                    className={fieldClass}
-                  />
-                </div>
               </div>
 
               {/* List header */}
@@ -1171,7 +1167,7 @@ function CampaignsPage() {
                     {leads.length === 0 ? "Add leads before creating a campaign." : "No leads match the current filters."}
                   </div>
                 ) : (
-                  <table className="w-full min-w-[720px] text-left text-sm">
+                  <table className="w-full min-w-[640px] text-left text-sm">
                     <thead className="border-b border-line bg-muted/40 text-[11px] uppercase tracking-wide text-muted-foreground">
                       <tr>
                         <th scope="col" className="w-10 px-3 py-2.5">
@@ -1188,13 +1184,11 @@ function CampaignsPage() {
                         <th scope="col" className="px-3 py-2.5 font-medium">Email</th>
                         <th scope="col" className="px-3 py-2.5 font-medium">Category</th>
                         <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
-                        <th scope="col" className="px-3 py-2.5 font-medium">Enquiry</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
                       {pageLeads.map((lead) => {
                         const checked = draftLeadIds.includes(Number(lead.id));
-                        const leadDate = lead.enquiryDate ? formatDate(lead.enquiryDate) : "—";
                         return (
                           <tr
                             key={lead.id}
@@ -1215,7 +1209,6 @@ function CampaignsPage() {
                             <td className="px-3 py-2.5 text-muted-foreground">{lead.contactEmail || "No email"}</td>
                             <td className="px-3 py-2.5 text-muted-foreground">{lead.categoryName || "—"}</td>
                             <td className="px-3 py-2.5 capitalize">{lead.status}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-muted-foreground">{leadDate}</td>
                           </tr>
                         );
                       })}
@@ -1449,34 +1442,34 @@ function CampaignsPage() {
           setSelectedCampaign(null);
           setRecipientFilter("all");
         }}
-        title={selectedCampaign?.name ?? "Campaign leads"}
+        title={selectedCampaignData?.name ?? "Campaign leads"}
         eyebrow="ENROLLED LEADS"
         wide
       >
         <div className="max-h-[65vh] overflow-auto p-4 sm:p-5">
-          {selectedCampaign && (
+          {selectedCampaignData && (
             <section className="mb-4 rounded-lg border border-line bg-card/60 p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge status={selectedCampaign.status} />
-                {selectedCampaign.scheduledAt && <span className="text-xs text-muted-foreground">Scheduled {formatDateTime(selectedCampaign.scheduledAt)}</span>}
+                <StatusBadge status={selectedCampaignData.status} />
+                {selectedCampaignData.scheduledAt && <span className="text-xs text-muted-foreground">Scheduled {formatDateTime(selectedCampaignData.scheduledAt)}</span>}
               </div>
               <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-                <div><dt className="text-muted-foreground">Started</dt><dd>{formatDateTime(selectedCampaign.startedAt)}</dd></div>
-                <div><dt className="text-muted-foreground">Completed</dt><dd>{formatDateTime(selectedCampaign.completedAt)}</dd></div>
-                <div><dt className="text-muted-foreground">Cancelled</dt><dd>{formatDateTime(selectedCampaign.cancelledAt)}</dd></div>
-                <div><dt className="text-muted-foreground">Failed</dt><dd>{formatDateTime(selectedCampaign.failedAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Started</dt><dd>{formatDateTime(selectedCampaignData.startedAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Completed</dt><dd>{formatDateTime(selectedCampaignData.completedAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Cancelled</dt><dd>{formatDateTime(selectedCampaignData.cancelledAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Failed</dt><dd>{formatDateTime(selectedCampaignData.failedAt)}</dd></div>
               </dl>
-              {selectedCampaign.lastError && (
+              {selectedCampaignData.lastError && (
                 <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
                   <p className="font-semibold">Last error</p>
-                  <p className="mt-1 whitespace-pre-wrap">{selectedCampaign.lastError}</p>
+                  <p className="mt-1 whitespace-pre-wrap">{selectedCampaignData.lastError}</p>
                 </div>
               )}
-              {selectedCampaign.statusHistory.length > 0 && (
+              {selectedCampaignData.statusHistory.length > 0 && (
                 <div className="mt-3 border-t border-line pt-3">
                   <p className="text-xs font-semibold">Status history</p>
                   <ol className="mt-2 space-y-2">
-                    {selectedCampaign.statusHistory.map((entry, index) => (
+                    {selectedCampaignData.statusHistory.map((entry, index) => (
                       <li key={`${entry.changedAt}-${index}`} className="flex flex-wrap items-baseline gap-x-2 text-xs">
                         <span className="font-medium">{entry.previousStatus ? `${entry.previousStatus} → ` : ""}{entry.status}</span>
                         <span className="text-muted-foreground">{entry.reason}</span>
@@ -1524,11 +1517,11 @@ function CampaignsPage() {
                     {visibleCampaignLeads.map((campaignLead) => {
                       const lead: Lead | undefined = leadById.get(campaignLead.leadId);
                       const status = campaignLead.completed ? "completed" : campaignLead.failed ? "failed" : campaignLead.replied ? "replied" : campaignLead.unsubscribed ? "unsubscribed" : "active";
-                      const nextStepDueAt = selectedCampaign
+                      const nextStepDueAt = selectedCampaignData
                         ? getNextStepDueAt(
-                          selectedCampaign,
+                          selectedCampaignData,
                           campaignLead,
-                          sequenceById.get(selectedCampaign.sequenceId),
+                          sequenceById.get(selectedCampaignData.sequenceId),
                         )
                         : null;
                       return (
