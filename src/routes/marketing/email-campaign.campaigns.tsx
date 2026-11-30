@@ -12,9 +12,11 @@ import {
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   RefreshCw,
   Search,
   Send,
+  XCircle,
   Tag,
   Trash2,
   Users,
@@ -34,6 +36,7 @@ import {
   createBatch,
   createTemplate,
   createLeadCategory,
+  cancelBatch,
   deleteBatch,
   getBatchLeads,
   getBatches,
@@ -43,6 +46,7 @@ import {
   getSequences,
   getTemplates,
   request,
+  retryBatch,
   pauseBatch,
   resumeBatch,
   sendBatchNow,
@@ -75,9 +79,23 @@ const campaignSchema = z.object({
   sequenceId: z.number().int().positive().optional(),
   templateId: z.number().int().positive().optional(),
   leadIds: z.array(z.number().int().positive()).min(1, "Choose at least one lead"),
+  scheduleType: z.enum(["now", "at", "delay"]),
+  scheduledFor: z.string().optional(),
+  delayDuration: z.number().int().positive().optional(),
+  delayUnit: z.enum(["hours", "days"]).optional(),
 });
 
 type CampaignFormValues = z.infer<typeof campaignSchema>;
+
+function toDateTimeLocal(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 const LEAD_PICKER_PAGE_SIZE = 5;
 const EMPTY_LEADS: Lead[] = [];
 const EMPTY_SEQUENCES: Sequence[] = [];
@@ -123,13 +141,15 @@ function getNextStepDueAt(
 
   if (step.sendDate) {
     const [year, month, day] = step.sendDate.split("-").map(Number);
-    if (![year, month, day].every(Number.isInteger)) return null;
+    if (year === undefined || month === undefined || day === undefined ||
+      ![year, month, day].every(Number.isInteger)) return null;
 
     const baseTime = new Date(dueAt);
     dueAt.setUTCFullYear(year, month - 1, day);
     if (step.sendTime) {
       const [hours, minutes] = step.sendTime.split(":").map(Number);
-      if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+      if (hours === undefined || minutes === undefined ||
+        !Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
       dueAt.setUTCHours(hours, minutes, 0, 0);
     }
     dueAt.setUTCMinutes(dueAt.getUTCMinutes() + step.delayMinutes);
@@ -138,7 +158,8 @@ function getNextStepDueAt(
 
   if (step.sendTime) {
     const [hours, minutes] = step.sendTime.split(":").map(Number);
-    if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+    if (hours === undefined || minutes === undefined ||
+      !Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
 
     const baseTime = new Date(dueAt);
     dueAt.setUTCDate(dueAt.getUTCDate() + step.delayDays);
@@ -289,6 +310,10 @@ function CampaignsPage() {
       ...(values.sequenceId ? { sequenceId: String(values.sequenceId) } : {}),
       ...(values.templateId ? { templateId: String(values.templateId) } : {}),
       leadIds: values.leadIds.map(String),
+      scheduleType: values.scheduleType,
+      ...(values.scheduledFor ? { scheduledFor: new Date(values.scheduledFor).toISOString() } : {}),
+      ...(values.delayDuration !== undefined ? { delayDuration: values.delayDuration } : {}),
+      ...(values.delayUnit ? { delayUnit: values.delayUnit } : {}),
     }),
     onSuccess: async ({ campaign, automaticEmail }) => {
       await queryClient.invalidateQueries({ queryKey: ["campaigns"] });
@@ -304,6 +329,11 @@ function CampaignsPage() {
         toast.error(
           `Campaign created, but ${automaticEmail.failed} automatic email${automaticEmail.failed === 1 ? "" : "s"} failed.`,
         );
+      } else if (campaign.status === "scheduled") {
+        const dueAt = campaign.scheduledAt ? new Date(campaign.scheduledAt).toLocaleString() : "the selected time";
+        toast.success(`Campaign "${campaign.name}" scheduled for ${dueAt}.`);
+      } else if (campaign.status === "draft") {
+        toast.success(`Draft "${campaign.name}" saved.`);
       } else {
         toast.success(`Campaign "${campaign.name}" created`);
       }
@@ -317,6 +347,12 @@ function CampaignsPage() {
       categoryId: values.categoryId ? String(values.categoryId) : null,
       sequenceId: values.sequenceId ? String(values.sequenceId) : null,
       leadIds: values.leadIds.map(String),
+      ...(campaign.status === "scheduled" ? {
+        scheduleType: values.scheduleType,
+        ...(values.scheduledFor ? { scheduledFor: new Date(values.scheduledFor).toISOString() } : {}),
+        ...(values.delayDuration !== undefined ? { delayDuration: values.delayDuration } : {}),
+        ...(values.delayUnit ? { delayUnit: values.delayUnit } : {}),
+      } : {}),
     }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["campaigns"] });
@@ -355,6 +391,31 @@ function CampaignsPage() {
       }
     },
     onError: (error: Error) => toast.error(error.message || "Could not update campaign"),
+  });
+
+  const cancelCampaignMutation = useMutation({
+    mutationFn: cancelBatch,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      toast.success("Campaign cancelled");
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not cancel campaign"),
+  });
+
+  const retryCampaignMutation = useMutation({
+    mutationFn: retryBatch,
+    onSuccess: async (result) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["campaigns"] }),
+        queryClient.invalidateQueries({ queryKey: ["logs"] }),
+      ]);
+      if (result.failed) {
+        toast.error(`Retried campaign: ${result.sent} sent, ${result.failed} still failed.`);
+      } else {
+        toast.success(`Retry started: ${result.sent} email${result.sent === 1 ? "" : "s"} sent.`);
+      }
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not retry campaign"),
   });
 
   const deleteMutation = useMutation({
@@ -455,12 +516,9 @@ function CampaignsPage() {
       cell: (campaign) => (
         <button
           type="button"
-          onClick={() => {
-            setEditingCampaign(campaign);
-            setFormOpen(true);
-          }}
+          onClick={() => setSelectedCampaign(campaign)}
           className="text-left font-medium hover:text-brand hover:underline"
-          aria-label={`Edit campaign ${campaign.name}`}
+          aria-label={`View campaign ${campaign.name}`}
         >
           {campaign.name}
         </button>
@@ -496,7 +554,14 @@ function CampaignsPage() {
     {
       key: "status",
       header: "Status",
-      cell: (campaign) => <StatusBadge status={campaign.status} />,
+      cell: (campaign) => (
+        <div className="space-y-1">
+          <StatusBadge status={campaign.status} />
+          {campaign.status === "scheduled" && campaign.scheduledAt && (
+            <p className="text-[10px] text-muted-foreground">{formatDateTime(campaign.scheduledAt)}</p>
+          )}
+        </div>
+      ),
     },
     {
       key: "createdAt",
@@ -517,29 +582,58 @@ function CampaignsPage() {
           <Button variant="ghost" size="icon" className="size-8" title="View campaign leads" aria-label="View campaign leads" onClick={() => setSelectedCampaign(campaign)}>
             <Eye />
           </Button>
-          <Button variant="ghost" size="icon" className="size-8" title="Edit campaign" aria-label="Edit campaign" onClick={() => {
-            setEditingCampaign(campaign);
-            setFormOpen(true);
-          }}>
-            <Pencil />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            title="Send campaign email"
-            aria-label={`Send campaign email for ${campaign.name}`}
-            disabled={campaign.status !== "active"}
-            onClick={() => {
-              setSendingCampaign(campaign);
-              setSendTemplateId("");
-              setNewTemplateCategoryId(campaign.categoryId);
-              setCreateTemplateOpen(false);
-            }}
-          >
-            <Send />
-          </Button>
-          {campaign.status !== "completed" && (
+          {["draft", "scheduled"].includes(campaign.status) && (
+            <Button variant="ghost" size="icon" className="size-8" title="Edit campaign" aria-label={`Edit campaign ${campaign.name}`} onClick={() => {
+              setEditingCampaign(campaign);
+              setFormOpen(true);
+            }}>
+              <Pencil />
+            </Button>
+          )}
+          {["draft", "scheduled"].includes(campaign.status) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              title="Send campaign now"
+              aria-label={`Send campaign now: ${campaign.name}`}
+              onClick={() => {
+                setSendingCampaign(campaign);
+                setSendTemplateId("");
+                setNewTemplateCategoryId(campaign.categoryId);
+                setCreateTemplateOpen(false);
+              }}
+            >
+              <Send />
+            </Button>
+          )}
+          {campaign.status === "scheduled" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 text-destructive hover:text-destructive"
+              title="Cancel scheduled campaign"
+              aria-label={`Cancel scheduled campaign ${campaign.name}`}
+              disabled={cancelCampaignMutation.isPending}
+              onClick={() => cancelCampaignMutation.mutate(campaign.id)}
+            >
+              <XCircle />
+            </Button>
+          )}
+          {campaign.status === "failed" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              title="Retry failed recipients"
+              aria-label={`Retry failed campaign ${campaign.name}`}
+              disabled={retryCampaignMutation.isPending}
+              onClick={() => retryCampaignMutation.mutate(campaign.id)}
+            >
+              <RotateCcw />
+            </Button>
+          )}
+          {["sending", "paused"].includes(campaign.status) && (
             <Button
               variant="ghost"
               size="icon"
@@ -552,15 +646,21 @@ function CampaignsPage() {
               {campaign.status === "paused" ? <Play /> : <Pause />}
             </Button>
           )}
-          <Button variant="ghost" size="icon" className="size-8 text-destructive hover:text-destructive" title="Delete campaign" aria-label="Delete campaign" onClick={() => setToDelete(campaign)}>
-            <Trash2 />
-          </Button>
+          {campaign.status === "draft" && (
+            <Button variant="ghost" size="icon" className="size-8 text-destructive hover:text-destructive" title="Delete draft" aria-label={`Delete draft ${campaign.name}`} onClick={() => setToDelete(campaign)}>
+              <Trash2 />
+            </Button>
+          )}
         </div>
       ),
     },
-  ], [categoriesQuery.data, sequenceById, statusMutation]);
+  ], [categoriesQuery.data, sequenceById, statusMutation, cancelCampaignMutation, retryCampaignMutation]);
 
   const [draftName, setDraftName] = useState("");
+  const [draftScheduleType, setDraftScheduleType] = useState<"now" | "at" | "delay">("now");
+  const [draftScheduledFor, setDraftScheduledFor] = useState("");
+  const [draftDelayDuration, setDraftDelayDuration] = useState("");
+  const [draftDelayUnit, setDraftDelayUnit] = useState<"hours" | "days">("hours");
   const [draftSequenceId, setDraftSequenceId] = useState("");
   const [draftLeadIds, setDraftLeadIds] = useState<number[]>([]);
   const [leadSearch, setLeadSearch] = useState("");
@@ -579,13 +679,19 @@ function CampaignsPage() {
       setDraftSequenceId(editingCampaign.sequenceId);
       setDraftTemplateId("");
       setDraftLeadIds(editingCampaign.leadIds.map((leadId) => Number(leadId)));
+      setDraftScheduleType(editingCampaign.status === "scheduled" ? "at" : "now");
+      setDraftScheduledFor(toDateTimeLocal(editingCampaign.scheduledAt));
     } else {
       setDraftName("");
       setDraftCategoryId("");
       setDraftSequenceId("");
       setDraftTemplateId("");
       setDraftLeadIds([]);
+      setDraftScheduleType("now");
+      setDraftScheduledFor("");
     }
+    setDraftDelayDuration("");
+    setDraftDelayUnit("hours");
 
     setEnquiryDateFilter("");
     setFollowupDateFilter("");
@@ -655,12 +761,46 @@ function CampaignsPage() {
       return;
     }
 
-    const values = {
+    if (draftScheduleType === "at") {
+      if (!draftScheduledFor) {
+        toast.error("Choose a date and time for the campaign.");
+        return;
+      }
+      if (new Date(draftScheduledFor).getTime() <= Date.now()) {
+        toast.error("The scheduled time must be in the future.");
+        return;
+      }
+    }
+
+    if (draftScheduleType === "delay") {
+      const duration = Number(draftDelayDuration);
+      if (!Number.isInteger(duration) || duration < 1) {
+        toast.error("Enter a delay of at least 1 hour or 1 day.");
+        return;
+      }
+    }
+
+    if (
+      draftScheduleType !== "now" &&
+      !draftSequenceId &&
+      !draftTemplateId
+    ) {
+      toast.error("Choose a sequence or email template before scheduling.");
+      return;
+    }
+
+    const values: CampaignFormValues = {
       name: draftName.trim(),
       ...(draftCategoryId ? { categoryId: Number(draftCategoryId) } : {}),
       ...(draftSequenceId ? { sequenceId: Number(draftSequenceId) } : {}),
       ...(!draftSequenceId && draftTemplateId ? { templateId: Number(draftTemplateId) } : {}),
       leadIds: draftLeadIds,
+      scheduleType: draftScheduleType,
+      ...(draftScheduleType === "at" ? { scheduledFor: draftScheduledFor } : {}),
+      ...(draftScheduleType === "delay" ? {
+        delayDuration: Number(draftDelayDuration),
+        delayUnit: draftDelayUnit,
+      } : {}),
     };
 
     if (editingCampaign) {
@@ -668,13 +808,7 @@ function CampaignsPage() {
       return;
     }
 
-    createMutation.mutate({
-      name: values.name,
-      ...(values.categoryId ? { categoryId: String(values.categoryId) } : {}),
-      ...(values.sequenceId ? { sequenceId: Number(values.sequenceId) } : {}),
-      ...(values.templateId ? { templateId: Number(values.templateId) } : {}),
-      leadIds: values.leadIds.map(Number),
-    });
+    createMutation.mutate(values);
   };
 
   const allFilteredSelected =
@@ -852,7 +986,7 @@ function CampaignsPage() {
                 {!draftSequenceId && !editingCampaign && (
                   <div className="md:col-span-2">
                     <label className={labelClass} htmlFor="campaign-template">
-                      Email template <span className="normal-case tracking-normal text-muted-foreground/70">(optional · sends immediately when selected)</span>
+                      Email template <span className="normal-case tracking-normal text-muted-foreground/70">(optional · used for the campaign send)</span>
                     </label>
                     <select
                       id="campaign-template"
@@ -875,6 +1009,66 @@ function CampaignsPage() {
                           ? "No email templates are available for this category."
                           : "No email templates are available."}
                       </p>
+                    )}
+                  </div>
+                )}
+
+                {(!editingCampaign || editingCampaign.status === "scheduled") && (
+                  <div className="md:col-span-2 rounded-lg border border-line bg-background/60 p-4">
+                    <label className={labelClass} htmlFor="campaign-schedule-type">When should this campaign start?</label>
+                    <select
+                      id="campaign-schedule-type"
+                      value={draftScheduleType}
+                      onChange={(event) => setDraftScheduleType(event.target.value as "now" | "at" | "delay")}
+                      className={fieldClass}
+                    >
+                      <option value="now">Send now</option>
+                      <option value="at">Schedule for a date and time</option>
+                      <option value="delay">Start after a delay</option>
+                    </select>
+                    {draftScheduleType === "at" && (
+                      <div className="mt-3 max-w-sm">
+                        <label className={labelClass} htmlFor="campaign-scheduled-for">Date and time</label>
+                        <input
+                          id="campaign-scheduled-for"
+                          type="datetime-local"
+                          min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}
+                          value={draftScheduledFor}
+                          onChange={(event) => setDraftScheduledFor(event.target.value)}
+                          className={fieldClass}
+                          required
+                        />
+                        <p className="mt-1 text-xs text-muted-foreground">Uses your device’s local time.</p>
+                      </div>
+                    )}
+                    {draftScheduleType === "delay" && (
+                      <div className="mt-3 grid max-w-sm grid-cols-[1fr_1fr] gap-3">
+                        <div>
+                          <label className={labelClass} htmlFor="campaign-delay-duration">Start after</label>
+                          <input
+                            id="campaign-delay-duration"
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={draftDelayDuration}
+                            onChange={(event) => setDraftDelayDuration(event.target.value)}
+                            className={fieldClass}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass} htmlFor="campaign-delay-unit">Unit</label>
+                          <select
+                            id="campaign-delay-unit"
+                            value={draftDelayUnit}
+                            onChange={(event) => setDraftDelayUnit(event.target.value as "hours" | "days")}
+                            className={fieldClass}
+                          >
+                            <option value="hours">Hours</option>
+                            <option value="days">Days</option>
+                          </select>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
@@ -1095,8 +1289,14 @@ function CampaignsPage() {
                   : createMutation.isPending
                     ? "Creating…"
                     : editingCampaign
-                      ? `Save campaign (${draftLeadIds.length})`
-                      : `Start campaign (${draftLeadIds.length})`}
+                      ? editingCampaign.status === "scheduled" && draftScheduleType === "now"
+                        ? `Send now (${draftLeadIds.length})`
+                        : `Save campaign (${draftLeadIds.length})`
+                      : draftScheduleType === "now"
+                        ? !draftSequenceId && !draftTemplateId
+                          ? `Save draft (${draftLeadIds.length})`
+                          : `Start campaign (${draftLeadIds.length})`
+                        : `Schedule campaign (${draftLeadIds.length})`}
               </Button>
             </div>
           </div>
@@ -1254,6 +1454,40 @@ function CampaignsPage() {
         wide
       >
         <div className="max-h-[65vh] overflow-auto p-4 sm:p-5">
+          {selectedCampaign && (
+            <section className="mb-4 rounded-lg border border-line bg-card/60 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={selectedCampaign.status} />
+                {selectedCampaign.scheduledAt && <span className="text-xs text-muted-foreground">Scheduled {formatDateTime(selectedCampaign.scheduledAt)}</span>}
+              </div>
+              <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                <div><dt className="text-muted-foreground">Started</dt><dd>{formatDateTime(selectedCampaign.startedAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Completed</dt><dd>{formatDateTime(selectedCampaign.completedAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Cancelled</dt><dd>{formatDateTime(selectedCampaign.cancelledAt)}</dd></div>
+                <div><dt className="text-muted-foreground">Failed</dt><dd>{formatDateTime(selectedCampaign.failedAt)}</dd></div>
+              </dl>
+              {selectedCampaign.lastError && (
+                <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+                  <p className="font-semibold">Last error</p>
+                  <p className="mt-1 whitespace-pre-wrap">{selectedCampaign.lastError}</p>
+                </div>
+              )}
+              {selectedCampaign.statusHistory.length > 0 && (
+                <div className="mt-3 border-t border-line pt-3">
+                  <p className="text-xs font-semibold">Status history</p>
+                  <ol className="mt-2 space-y-2">
+                    {selectedCampaign.statusHistory.map((entry, index) => (
+                      <li key={`${entry.changedAt}-${index}`} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                        <span className="font-medium">{entry.previousStatus ? `${entry.previousStatus} → ` : ""}{entry.status}</span>
+                        <span className="text-muted-foreground">{entry.reason}</span>
+                        <time className="ml-auto font-mono text-[10px] text-muted-foreground">{formatDateTime(entry.changedAt)}</time>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </section>
+          )}
           {selectedLeadsQuery.isLoading ? (
             <p className="py-8 text-center text-sm text-muted-foreground">Loading enrolled leads…</p>
           ) : selectedLeadsQuery.isError ? (
@@ -1289,7 +1523,7 @@ function CampaignsPage() {
                   <TableBody>
                     {visibleCampaignLeads.map((campaignLead) => {
                       const lead: Lead | undefined = leadById.get(campaignLead.leadId);
-                      const status = campaignLead.completed ? "completed" : campaignLead.replied ? "replied" : campaignLead.unsubscribed ? "unsubscribed" : "active";
+                      const status = campaignLead.completed ? "completed" : campaignLead.failed ? "failed" : campaignLead.replied ? "replied" : campaignLead.unsubscribed ? "unsubscribed" : "active";
                       const nextStepDueAt = selectedCampaign
                         ? getNextStepDueAt(
                           selectedCampaign,

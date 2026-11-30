@@ -72,7 +72,7 @@ export interface LeadOptionsResponse {
   source: LeadChoiceOption[];
   status: LeadChoiceOption[];
 }
-export type CampaignStatus = "active" | "paused" | "completed";
+export type CampaignStatus = "draft" | "scheduled" | "sending" | "sent" | "failed" | "cancelled" | "paused";
 export type LogStatus =
   | "accepted" | "sent" | "delivered" | "opened" | "read"
   | "clicked" | "failed" | "complained" | "unsubscribed" | "replied";
@@ -265,6 +265,20 @@ export interface Campaign {
   replyToEmail: string;
   leadIds: string[];
   status: CampaignStatus;
+  scheduledAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  failedAt: string | null;
+  lastError: string;
+  statusHistory: Array<{
+    previousStatus: string;
+    status: CampaignStatus;
+    reason: string;
+    error: string;
+    changedAt: string;
+    changedBy: number | null;
+  }>;
   createdAt: string;
 }
 
@@ -282,6 +296,8 @@ export interface CampaignLead {
   replied: boolean;
   unsubscribed: boolean;
   unsubscribedAt: string | null;
+  failed: boolean;
+  lastError: string;
   completed: boolean;
 }
 
@@ -401,6 +417,20 @@ interface ApiBatch {
   sequence_is_auto_generated: boolean;
   reply_to_email: string;
   status: CampaignStatus;
+  scheduled_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+  failed_at: string | null;
+  last_error: string;
+  status_history: Array<{
+    previous_status: string;
+    status: CampaignStatus;
+    reason: string;
+    error: string;
+    changed_at: string;
+    changed_by: number | null;
+  }>;
   created_at: string;
   automatic_email?: AutomaticEmailResult;
 }
@@ -414,6 +444,8 @@ interface ApiBatchLead {
   unsubscribed: boolean;
   unsubscribed_at: string | null;
   completed: boolean;
+  failed: boolean;
+  last_error: string;
   last_email_sent_at: string | null;
 }
 
@@ -1005,6 +1037,20 @@ async function mapBatch(batch: ApiBatch): Promise<Campaign> {
     replyToEmail: batch.reply_to_email,
     leadIds: batchLeads.map((lead) => String(lead.lead)),
     status: batch.status,
+    scheduledAt: batch.scheduled_at,
+    startedAt: batch.started_at,
+    completedAt: batch.completed_at,
+    cancelledAt: batch.cancelled_at,
+    failedAt: batch.failed_at,
+    lastError: batch.last_error,
+    statusHistory: batch.status_history.map((entry) => ({
+      previousStatus: entry.previous_status,
+      status: entry.status,
+      reason: entry.reason,
+      error: entry.error,
+      changedAt: entry.changed_at,
+      changedBy: entry.changed_by,
+    })),
     createdAt: batch.created_at,
   };
 }
@@ -1023,6 +1069,10 @@ export async function createBatch(data: {
   sequenceId?: string;
   templateId?: string;
   leadIds: string[];
+  scheduleType: "now" | "at" | "delay";
+  scheduledFor?: string;
+  delayDuration?: number;
+  delayUnit?: "hours" | "days";
 }): Promise<{ campaign: Campaign; automaticEmail?: AutomaticEmailResult }> {
   const response = await request<ApiBatch>("/batches/", {
     method: "POST",
@@ -1032,6 +1082,10 @@ export async function createBatch(data: {
       ...(data.sequenceId ? { sequence: Number(data.sequenceId) } : {}),
       ...(data.templateId ? { template: Number(data.templateId) } : {}),
       lead_ids: data.leadIds.map(Number),
+      schedule_type: data.scheduleType,
+      ...(data.scheduledFor ? { scheduled_for: data.scheduledFor } : {}),
+      ...(data.delayDuration !== undefined ? { delay_duration: data.delayDuration } : {}),
+      ...(data.delayUnit ? { delay_unit: data.delayUnit } : {}),
     }),
   });
   return {
@@ -1049,6 +1103,10 @@ export async function updateBatch(
     categoryId?: string | null;
     sequenceId?: string | null;
     leadIds: string[];
+    scheduleType?: "now" | "at" | "delay";
+    scheduledFor?: string;
+    delayDuration?: number;
+    delayUnit?: "hours" | "days";
   },
 ): Promise<Campaign> {
   const batch = await request<ApiBatch>(`/batches/${id}/`, {
@@ -1062,6 +1120,10 @@ export async function updateBatch(
         ? { sequence: data.sequenceId ? Number(data.sequenceId) : null }
         : {}),
       lead_ids: data.leadIds.map(Number),
+      ...(data.scheduleType ? { schedule_type: data.scheduleType } : {}),
+      ...(data.scheduledFor ? { scheduled_for: data.scheduledFor } : {}),
+      ...(data.delayDuration !== undefined ? { delay_duration: data.delayDuration } : {}),
+      ...(data.delayUnit ? { delay_unit: data.delayUnit } : {}),
     }),
   });
   return mapBatch(batch);
@@ -1074,16 +1136,37 @@ export async function getBatchLeads(id: string): Promise<CampaignLead[]> {
     email: lead.email,
     currentStep: lead.current_step,
     lastEmailSentAt: lead.last_email_sent_at,
-    lastEmailStatus: lead.completed ? "completed" : "pending",
+    lastEmailStatus: lead.completed ? "completed" : lead.failed ? "failed" : "pending",
     replied: lead.replied,
     unsubscribed: lead.unsubscribed,
     unsubscribedAt: lead.unsubscribed_at,
     completed: lead.completed,
+    failed: lead.failed,
+    lastError: lead.last_error,
   }));
 }
 
 export async function deleteBatch(id: string): Promise<void> {
   await request<void>(`/batches/${id}/`, { method: "DELETE" });
+}
+
+export async function cancelBatch(id: string): Promise<Campaign> {
+  const batch = await request<ApiBatch>(`/batches/${id}/cancel/`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  return mapBatch(batch);
+}
+
+export function retryBatch(id: string): Promise<{
+  status: CampaignStatus;
+  sent: number;
+  failed: number;
+}> {
+  return request(`/batches/${id}/retry/`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
 }
 
 export async function getBackups(module?: string): Promise<BackupResponse> {
