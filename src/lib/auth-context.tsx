@@ -1,4 +1,5 @@
 import { startTransition, useEffect, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRecoilState } from "recoil";
 import {
   clearAuthTokens,
@@ -12,9 +13,11 @@ import { AuthContext, authStateAtom } from "./auth";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [{ user, status }, setAuthState] = useRecoilState(authStateAtom);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!hasAuthTokens()) {
+      queryClient.clear();
       startTransition(() => {
         setAuthState({ user: null, status: "anonymous" });
       });
@@ -30,15 +33,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (!active) return;
         clearAuthTokens();
+        queryClient.clear();
         setAuthState({ user: null, status: "anonymous" });
       });
 
     return () => {
       active = false;
     };
-  }, [setAuthState]);
+  }, [queryClient, setAuthState]);
 
   async function login(email: string, password: string) {
+    queryClient.clear();
     const currentUser = await loginUser(email, password);
     setAuthState({ user: currentUser, status: "authenticated" });
   }
@@ -49,11 +54,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     email: string;
     password: string;
   }) {
+    queryClient.clear();
     const currentUser = await registerUser(data);
     setAuthState({ user: currentUser, status: "authenticated" });
   }
 
   async function logout() {
+    queryClient.clear();
     try {
       await logoutUser();
     } catch {

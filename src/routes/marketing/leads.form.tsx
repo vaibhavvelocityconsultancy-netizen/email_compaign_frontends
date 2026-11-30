@@ -99,6 +99,7 @@ function emptyLead(): LeadFormValues {
     company_pincode: "",
     company_country: "India",
     company_gst_number: "",
+    company_details: "",
     contact_name: "",
     contact_designation: "",
     contact_mobile: "",
@@ -376,6 +377,7 @@ function LeadFormPage() {
         company_pincode: lead.companyPincode ?? "",
         company_country: lead.companyCountry ?? "India",
         company_gst_number: lead.companyGstNumber ?? "",
+        company_details: lead.companyDetails ?? "",
         contact_name: lead.contactName ?? "",
         contact_designation: lead.contactDesignation ?? "",
         contact_mobile: lead.contactMobile ?? "",
@@ -423,6 +425,7 @@ function LeadFormPage() {
       company_pincode: nextCompanyPincode,
       company_country: nextCompanyCountry,
       company_gst_number: nextCompanyGst,
+      company_details: company.details ?? "",
     }));
     setCompanySearch(nextCompanyName);
     setCompanySuggestionsOpen(false);
@@ -479,6 +482,7 @@ function LeadFormPage() {
       country: selectedCountryId,
       pincode: form.company_pincode,
       gst_number: form.company_gst_number,
+      details: form.company_details,
     };
 
     const companyToSaveId = selectedCompanyId ?? matchedCompany?.id ?? null;
@@ -522,6 +526,7 @@ function LeadFormPage() {
       company_pincode: savedCompany.pincode ?? current.company_pincode,
       company_country: current.company_country || form.company_country || "India",
       company_gst_number: savedCompany.gst_number ?? current.company_gst_number,
+      company_details: savedCompany.details ?? current.company_details,
     }));
 
     return savedCompany;
@@ -718,6 +723,15 @@ function LeadFormPage() {
                 value={form.company_gst_number}
                 onChange={(event) => update("company_gst_number", event.target.value)}
                 className={controlClass}
+              />
+            </Field>
+
+            <Field label="Company details" className="sm:col-span-2">
+              <textarea
+                rows={3}
+                value={form.company_details}
+                onChange={(event) => update("company_details", event.target.value)}
+                className={`${controlClass} h-auto py-2`}
               />
             </Field>
 

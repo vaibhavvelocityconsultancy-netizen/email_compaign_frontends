@@ -116,6 +116,7 @@ function LeadsPage() {
     company_name: "",
     contact_name: "",
     contact_designation: "",
+    company_details: "",
     contact_mobile: "",
     contact_email: "",
     category: "",

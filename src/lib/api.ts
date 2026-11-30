@@ -92,6 +92,7 @@ export interface Lead {
   companyPincode: string;
   companyCountry: string;
   companyGstNumber: string;
+  companyDetails: string;
   categoryId: number | null;
   categoryName: string;
   contactId: number | null;
@@ -117,6 +118,7 @@ export interface LeadInput {
   company_gst_number: string;
   contact_name: string;
   contact_designation: string;
+  company_details: string;
   contact_mobile: string;
   contact_email: string;
   enquiry_for: string;
@@ -340,6 +342,7 @@ interface ApiLead {
   category_name: string;
   contact_name: string;
   contact_designation: string;
+  company_details: string;
   contact_mobile: string;
   contact_email: string;
   enquiry_for: "LEAD" | "CLIENT";
@@ -553,15 +556,31 @@ export async function logoutUser(): Promise<void> {
 }
 
 function formatApiError(payload: unknown, fallback: string): string {
-  if (typeof payload === "string") return payload || fallback;
-  if (payload && typeof payload === "object") {
+  let message: string;
+  if (typeof payload === "string") {
+    message = payload.trim() || fallback;
+  } else if (payload && typeof payload === "object") {
     const errors = Object.entries(payload as Record<string, unknown>).map(([field, value]) => {
-      const message = Array.isArray(value) ? value.join(" ") : String(value);
-      return field === "detail" ? message : `${field}: ${message}`;
+      const detail = Array.isArray(value) ? value.join(" ") : String(value);
+      return field === "detail" ? detail : `${field}: ${detail}`;
     });
-    if (errors.length) return errors.join("; ");
+    message = errors.length ? errors.join("; ") : fallback;
+  } else {
+    message = fallback || "The request failed";
   }
-  return fallback || "The request failed";
+
+  if (
+    /<!doctype html|<html\b|traceback \(most recent call last\)|request information:|installed applications:|settings: using settings module/i.test(
+      message,
+    ) ||
+    message.length > 5000
+  ) {
+    return "The server encountered an unexpected error. Please try again. If the problem persists, contact support.";
+  }
+
+  const normalized = message.replace(/\s+/g, " ").trim();
+  if (normalized.length > 500) return `${normalized.slice(0, 499).trimEnd()}…`;
+  return normalized || fallback || "The request failed";
 }
 
 function fileName(url: string | null): string | undefined {
@@ -589,6 +608,7 @@ function mapLead(lead: ApiLead): Lead {
     contactId: lead.contact,
     contactName: lead.contact_name,
     contactDesignation: lead.contact_designation,
+    companyDetails: lead.company_details,
     contactMobile: lead.contact_mobile,
     contactEmail: lead.contact_email,
     source: lead.source,

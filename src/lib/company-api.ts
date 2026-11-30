@@ -34,6 +34,7 @@ export interface Company {
   country: number | null;
   country_name: string;
   gst_number: string;
+  details: string;
   is_active: boolean;
   contacts_count: number;
   created_at: string;
@@ -46,6 +47,7 @@ export type CompanyInput = Pick<
   city: number | null;
   state: number | null;
   country: number | null;
+  details?: string;
 };
 
 export interface CompanyContact {

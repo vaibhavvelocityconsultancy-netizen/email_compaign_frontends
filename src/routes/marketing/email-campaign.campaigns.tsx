@@ -3,7 +3,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Eye, Megaphone, Pause, Pencil, Play, Plus, RefreshCw, Send, Trash2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Megaphone,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Tag,
+  Trash2,
+  Users,
+  Workflow,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -65,6 +81,11 @@ type CampaignFormValues = z.infer<typeof campaignSchema>;
 const LEAD_PICKER_PAGE_SIZE = 5;
 const EMPTY_LEADS: Lead[] = [];
 const EMPTY_SEQUENCES: Sequence[] = [];
+
+const fieldClass =
+  "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm outline-none transition placeholder:text-muted-foreground focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:opacity-50";
+const selectClass = `${fieldClass} appearance-none pr-8`;
+const labelClass = "mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground";
 
 function templatesForCategory(
   templates: MessageTemplate[],
@@ -656,13 +677,16 @@ function CampaignsPage() {
     });
   };
 
+  const allFilteredSelected =
+    filteredLeads.length > 0 && filteredLeads.every((lead) => draftLeadIds.includes(Number(lead.id)));
+
   return (
-<div className="space-y-6">
-  <div className="rise flex flex-wrap items-end justify-between gap-3 rounded-xl border border-line bg-card/60 p-5 shadow-sm">
-  <div>
-  <div className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground">OUTREACH</div>
-  <h1 className="mt-1 font-display text-3xl font-bold tracking-tight">Campaigns</h1>
-  <p className="mt-2 max-w-xl text-sm text-muted-foreground">Coordinate targeted outreach with clear ownership, timing, and delivery visibility.</p>
+    <div className="space-y-6">
+      <div className="rise flex flex-wrap items-end justify-between gap-3 rounded-xl border border-line bg-card/60 p-5 shadow-sm">
+        <div>
+          <div className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground">OUTREACH</div>
+          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight">Campaigns</h1>
+          <p className="mt-2 max-w-xl text-sm text-muted-foreground">Coordinate targeted outreach with clear ownership, timing, and delivery visibility.</p>
         </div>
         <Button size="sm" variant="outline" className="h-9 gap-1.5" disabled={syncingReplies} onClick={syncCampaignReplies}>
           <RefreshCw className={`size-4 ${syncingReplies ? "animate-spin" : ""}`} />
@@ -712,290 +736,374 @@ function CampaignsPage() {
         )}
       </div>
 
+      {/* ───────────────── Create / Edit campaign ───────────────── */}
       <Modal
         open={formOpen}
         onClose={() => {
           setFormOpen(false);
           setEditingCampaign(null);
         }}
-        title={editingCampaign ? "Edit Campaign Batch" : "Create Campaign Batch"}
+        title={editingCampaign ? "Edit Campaign" : "New Campaign"}
+        eyebrow={editingCampaign ? "EDIT CAMPAIGN" : "CREATE CAMPAIGN"}
         wide
       >
-        <form onSubmit={handleCreateCampaign} className="bg-surface px-5 pb-5 pt-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="md:col-span-1">
-              <label className="mb-2 block text-sm font-medium text-foreground">Campaign Name</label>
-              <input
-                value={draftName}
-                onChange={(event) => setDraftName(event.target.value)}
-                className="h-12 w-full rounded-xl border border-[#2f80ed] bg-background px-3 text-sm text-foreground outline-none ring-0 focus:border-[#2f80ed]"
-                placeholder="e.g. Jan 2025 Outreach"
-              />
-            </div>
-
-            <div className="md:col-span-1">
-              <label className="mb-2 block text-sm font-medium text-foreground">Category</label>
-              <div className="flex gap-2">
-                <select
-                  value={draftCategoryId}
-                  onChange={(event) => {
-                    setDraftCategoryId(event.target.value);
-                    setDraftTemplateId("");
-                  }}
-                  className="h-12 min-w-0 flex-1 appearance-none rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
-                >
-                  <option value="">All categories</option>
-                  {(categoriesQuery.data ?? []).map((category) => (
-                    <option key={category.id} value={category.id}>{category.name}</option>
-                  ))}
-                </select>
-                <button type="button" className="rounded-xl border border-input px-3 text-sm" onClick={() => setShowCategoryCreator((open) => !open)}>
-                  Add
-                </button>
-              </div>
-              {showCategoryCreator && (
-                <div className="mt-2 flex gap-2">
-                  <input value={categoryNameDraft} onChange={(event) => setCategoryNameDraft(event.target.value)} placeholder="e.g. Doctor" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm" />
-                  <button type="button" disabled={createCategoryMutation.isPending || !categoryNameDraft.trim()} onClick={() => createCategoryMutation.mutate()} className="rounded-lg border border-input px-3 text-sm disabled:opacity-50">
-                    {createCategoryMutation.isPending ? "Adding…" : "Save"}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="md:col-span-1">
-              <label className="mb-2 block text-sm font-medium text-foreground">Sequence <span className="text-muted-foreground">(optional)</span></label>
-              <select
-                value={draftSequenceId}
-                onChange={(event) => {
-                  setDraftSequenceId(event.target.value);
-                  setDraftTemplateId("");
-                }}
-                className="h-12 w-full appearance-none rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
-              >
-                <option value="">No sequence — send a template manually</option>
-                {sequencesQuery.isLoading && <option disabled>Loading sequences…</option>}
-                {sequences.map((sequence) => (
-                  <option key={sequence.id} value={sequence.id}>
-                    {sequence.name}
-                  </option>
-                ))}
-              </select>
-              {sequencesQuery.isError && (
-                <p className="mt-1 text-xs text-destructive">{sequencesQuery.error.message}</p>
-              )}
-            </div>
-            {!draftSequenceId && !editingCampaign && (
-              <div className="md:col-span-2">
-                <label className="mb-2 block text-sm font-medium text-foreground">Email template <span className="text-muted-foreground">(optional; sends immediately when selected)</span></label>
-                <select
-                  value={draftTemplateId}
-                  onChange={(event) => setDraftTemplateId(event.target.value)}
-                  className="h-12 w-full appearance-none rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
-                >
-                  <option value="">Create without sending</option>
-                  {templatesQuery.isLoading && <option disabled>Loading templates…</option>}
-                  {categoryTemplates.map((template) => (
-                    <option key={template.id} value={template.id}>{template.name}</option>
-                  ))}
-                </select>
-                {templatesQuery.isError && (
-                  <p className="mt-1 text-xs text-destructive">{templatesQuery.error.message}</p>
-                )}
-                {!templatesQuery.isLoading && categoryTemplates.length === 0 && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {draftCategoryId
-                      ? "No email templates are available for this category."
-                      : "No email templates are available."}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-6 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-sm font-medium text-foreground">Filter Leads</label>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <input
-                value={leadSearch}
-                onChange={(event) => setLeadSearch(event.target.value)}
-                className="h-12 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-[#2f80ed]"
-                placeholder="Search company..."
-              />
-
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="h-12 w-full appearance-none rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
-              >
-                <option value="all">All Status</option>
-                <option value="new">New</option>
-                <option value="active">Active</option>
-                <option value="hot">Hot</option>
-                <option value="cold">Cold</option>
-                <option value="junk">Junk</option>
-              </select>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <select
-                value={sourceFilter}
-                onChange={(event) => setSourceFilter(event.target.value)}
-                className="h-12 w-full appearance-none rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
-              >
-                <option value="all">All Source</option>
-                {Array.from(new Set(leads.map((lead) => lead.source))).map((source) => (
-                  <option key={source} value={source}>{source}</option>
-                ))}
-              </select>
-
-              <div className="grid grid-cols-2 gap-3">
+        <form onSubmit={handleCreateCampaign} className="flex max-h-[78vh] flex-col bg-surface">
+          <div className="flex-1 space-y-6 overflow-y-auto px-5 pb-6 pt-5">
+            {/* Section 1: Details */}
+            <section className="rounded-xl border border-line bg-card/60 p-4 shadow-sm sm:p-5">
+              <div className="mb-4 flex items-center gap-3">
+                <span className="grid size-7 place-items-center rounded-full bg-brand/10 font-mono text-xs font-semibold text-brand">1</span>
                 <div>
-                  <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">Enquiry Date</label>
+                  <h3 className="font-display text-base font-semibold leading-none">Campaign details</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">Name it, group it, and choose how emails go out.</p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="md:col-span-2">
+                  <label className={labelClass} htmlFor="campaign-name">Campaign name</label>
+                  <input
+                    id="campaign-name"
+                    value={draftName}
+                    onChange={(event) => setDraftName(event.target.value)}
+                    className={fieldClass}
+                    placeholder="e.g. Jan 2025 Outreach"
+                    autoFocus
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass} htmlFor="campaign-category">Category</label>
+                  <div className="flex gap-2">
+                    <div className="relative min-w-0 flex-1">
+                      <Tag className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <select
+                        id="campaign-category"
+                        value={draftCategoryId}
+                        onChange={(event) => {
+                          setDraftCategoryId(event.target.value);
+                          setDraftTemplateId("");
+                        }}
+                        className={`${selectClass} pl-9`}
+                      >
+                        <option value="">All categories</option>
+                        {(categoriesQuery.data ?? []).map((category) => (
+                          <option key={category.id} value={category.id}>{category.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-10 gap-1"
+                      onClick={() => setShowCategoryCreator((open) => !open)}
+                    >
+                      <Plus className="size-4" /> {showCategoryCreator ? "Close" : "New"}
+                    </Button>
+                  </div>
+                  {showCategoryCreator && (
+                    <div className="mt-2 flex gap-2 rounded-lg border border-dashed border-line bg-background/60 p-2">
+                      <input
+                        value={categoryNameDraft}
+                        onChange={(event) => setCategoryNameDraft(event.target.value)}
+                        placeholder="e.g. Doctor"
+                        className={`${fieldClass} h-9`}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-9"
+                        disabled={createCategoryMutation.isPending || !categoryNameDraft.trim()}
+                        onClick={() => createCategoryMutation.mutate()}
+                      >
+                        {createCategoryMutation.isPending ? "Adding…" : "Save"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className={labelClass} htmlFor="campaign-sequence">
+                    Sequence <span className="normal-case tracking-normal text-muted-foreground/70">(optional)</span>
+                  </label>
+                  <div className="relative">
+                    <Workflow className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <select
+                      id="campaign-sequence"
+                      value={draftSequenceId}
+                      onChange={(event) => {
+                        setDraftSequenceId(event.target.value);
+                        setDraftTemplateId("");
+                      }}
+                      className={`${selectClass} pl-9`}
+                    >
+                      <option value="">No sequence — send a template manually</option>
+                      {sequencesQuery.isLoading && <option disabled>Loading sequences…</option>}
+                      {sequences.map((sequence) => (
+                        <option key={sequence.id} value={sequence.id}>{sequence.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {sequencesQuery.isError && (
+                    <p className="mt-1 text-xs text-destructive">{sequencesQuery.error.message}</p>
+                  )}
+                </div>
+
+                {!draftSequenceId && !editingCampaign && (
+                  <div className="md:col-span-2">
+                    <label className={labelClass} htmlFor="campaign-template">
+                      Email template <span className="normal-case tracking-normal text-muted-foreground/70">(optional · sends immediately when selected)</span>
+                    </label>
+                    <select
+                      id="campaign-template"
+                      value={draftTemplateId}
+                      onChange={(event) => setDraftTemplateId(event.target.value)}
+                      className={selectClass}
+                    >
+                      <option value="">Create without sending</option>
+                      {templatesQuery.isLoading && <option disabled>Loading templates…</option>}
+                      {categoryTemplates.map((template) => (
+                        <option key={template.id} value={template.id}>{template.name}</option>
+                      ))}
+                    </select>
+                    {templatesQuery.isError && (
+                      <p className="mt-1 text-xs text-destructive">{templatesQuery.error.message}</p>
+                    )}
+                    {!templatesQuery.isLoading && categoryTemplates.length === 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {draftCategoryId
+                          ? "No email templates are available for this category."
+                          : "No email templates are available."}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Section 2: Audience */}
+            <section className="rounded-xl border border-line bg-card/60 p-4 shadow-sm sm:p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-7 place-items-center rounded-full bg-brand/10 font-mono text-xs font-semibold text-brand">2</span>
+                  <div>
+                    <h3 className="font-display text-base font-semibold leading-none">Choose leads</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">Filter, then tick the leads to enroll.</p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-background px-3 py-1 text-xs font-medium">
+                  <Users className="size-3.5 text-brand" />
+                  {draftLeadIds.length} selected
+                </span>
+              </div>
+
+              {/* Filters */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="relative sm:col-span-2">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={leadSearch}
+                    onChange={(event) => setLeadSearch(event.target.value)}
+                    className={`${fieldClass} pl-9`}
+                    placeholder="Search company, contact, email…"
+                  />
+                </div>
+                <select
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                  className={selectClass}
+                  aria-label="Filter by status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="new">New</option>
+                  <option value="active">Active</option>
+                  <option value="hot">Hot</option>
+                  <option value="cold">Cold</option>
+                  <option value="junk">Junk</option>
+                </select>
+                <select
+                  value={sourceFilter}
+                  onChange={(event) => setSourceFilter(event.target.value)}
+                  className={selectClass}
+                  aria-label="Filter by source"
+                >
+                  <option value="all">All sources</option>
+                  {Array.from(new Set(leads.map((lead) => lead.source))).map((source) => (
+                    <option key={source} value={source}>{source}</option>
+                  ))}
+                </select>
+                <div>
+                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Enquiry date</label>
                   <input
                     type="date"
                     value={enquiryDateFilter}
                     onChange={(event) => setEnquiryDateFilter(event.target.value)}
-                    className="h-12 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
+                    className={fieldClass}
                   />
                 </div>
                 <div>
-                  <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">Follow-up Date</label>
+                  <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Follow-up date</label>
                   <input
                     type="date"
                     value={followupDateFilter}
                     onChange={(event) => setFollowupDateFilter(event.target.value)}
-                    className="h-12 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-[#2f80ed]"
+                    className={fieldClass}
                   />
                 </div>
               </div>
-            </div>
-          </div>
 
-          <div className="mt-6 flex items-center justify-between gap-3">
-            <div className="text-sm font-medium text-foreground">
-              Select Leads <span className="text-muted-foreground">{filteredLeads.length} shown</span> · {draftLeadIds.length} selected
-            </div>
-            <button
-              type="button"
-              className="text-sm font-medium text-foreground/80 hover:text-foreground"
-              onClick={toggleSelectAll}
-            >
-              {filteredLeads.length > 0 && filteredLeads.every((lead) => draftLeadIds.includes(Number(lead.id))) ? "Deselect All" : "Select All"}
-            </button>
-          </div>
+              {/* List header */}
+              <div className="mt-5 flex items-center justify-between gap-3">
+                <span className="text-sm text-muted-foreground">
+                  <span className="font-medium text-foreground">{filteredLeads.length}</span> leads match
+                </span>
+                <button
+                  type="button"
+                  className="rounded-md px-2 py-1 text-sm font-medium text-brand hover:bg-brand/10"
+                  onClick={toggleSelectAll}
+                >
+                  {allFilteredSelected ? "Deselect all" : "Select all"}
+                </button>
+              </div>
 
-          <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-background/40">
-            {leadsQuery.isLoading ? (
-              <div className="flex min-h-[120px] items-center justify-center text-sm text-muted-foreground">
-                Loading leads…
-              </div>
-            ) : leadsQuery.isError ? (
-              <div className="flex min-h-[120px] items-center justify-center text-sm text-destructive">
-                {leadsQuery.error.message}
-              </div>
-            ) : filteredLeads.length === 0 ? (
-              <div className="flex min-h-[120px] items-center justify-center text-sm text-muted-foreground">
-                {leads.length === 0 ? "Add leads before creating a campaign." : "No leads match the current filters."}
-              </div>
-            ) : (
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-line bg-muted/30 text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" className="w-10 px-3 py-3">
-                      <input
-                        type="checkbox"
-                        checked={filteredLeads.length > 0 && filteredLeads.every((lead) => draftLeadIds.includes(Number(lead.id)))}
-                        onChange={toggleSelectAll}
-                        aria-label="Select all filtered leads"
-                        className="h-4 w-4 rounded border-input text-[#2f80ed] focus:ring-[#2f80ed]"
-                      />
-                    </th>
-                    <th scope="col" className="px-3 py-3 font-medium">Company</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Contact</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Email</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Category</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Status</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Enquiry date</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {pageLeads.map((lead) => {
-                    const checked = draftLeadIds.includes(Number(lead.id));
-                    const leadDate = lead.enquiryDate
-                      ? formatDate(lead.enquiryDate)
-                      : "—";
-                    return (
-                      <tr key={lead.id} className={checked ? "bg-muted/30" : "hover:bg-muted/20"}>
-                        <td className="px-3 py-3">
+              {/* Lead list */}
+              <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-background">
+                {leadsQuery.isLoading ? (
+                  <div className="flex min-h-[120px] items-center justify-center text-sm text-muted-foreground">Loading leads…</div>
+                ) : leadsQuery.isError ? (
+                  <div className="flex min-h-[120px] items-center justify-center text-sm text-destructive">{leadsQuery.error.message}</div>
+                ) : filteredLeads.length === 0 ? (
+                  <div className="flex min-h-[120px] items-center justify-center text-sm text-muted-foreground">
+                    {leads.length === 0 ? "Add leads before creating a campaign." : "No leads match the current filters."}
+                  </div>
+                ) : (
+                  <table className="w-full min-w-[720px] text-left text-sm">
+                    <thead className="border-b border-line bg-muted/40 text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <tr>
+                        <th scope="col" className="w-10 px-3 py-2.5">
                           <input
                             type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleLead(Number(lead.id))}
-                            aria-label={`Select ${lead.contactName || lead.companyName || `lead ${lead.srNo}`}`}
-                            className="h-4 w-4 rounded border-input text-[#2f80ed] focus:ring-[#2f80ed]"
+                            checked={allFilteredSelected}
+                            onChange={toggleSelectAll}
+                            aria-label="Select all filtered leads"
+                            className="size-4 rounded border-input accent-[#2f80ed]"
                           />
-                        </td>
-                        <td className="px-3 py-3 font-medium">{lead.companyName || `Enquiry #${lead.srNo}`}</td>
-                        <td className="px-3 py-3">{lead.contactName || "—"}</td>
-                        <td className="px-3 py-3">{lead.contactEmail || "No email"}</td>
-                        <td className="px-3 py-3">{lead.categoryName || "—"}</td>
-                        <td className="px-3 py-3 capitalize">{lead.status}</td>
-                        <td className="px-3 py-3 whitespace-nowrap">{leadDate}</td>
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Company</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Contact</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Email</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Category</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Enquiry</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-          {filteredLeads.length > 0 && (
-            <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-              <span>
-                Showing {currentLeadPage * LEAD_PICKER_PAGE_SIZE + 1}–
-                {Math.min((currentLeadPage + 1) * LEAD_PICKER_PAGE_SIZE, filteredLeads.length)}
-                {" "}of {filteredLeads.length} leads
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setLeadPage((page) => Math.max(0, page - 1))}
-                  disabled={currentLeadPage === 0}
-                  aria-label="Previous lead page"
-                >
-                  <ChevronLeft className="size-4" /> Previous
-                </Button>
-                <span>Page {currentLeadPage + 1} of {pageCount}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setLeadPage((page) => Math.min(pageCount - 1, page + 1))}
-                  disabled={currentLeadPage >= pageCount - 1}
-                  aria-label="Next lead page"
-                >
-                  Next <ChevronRight className="size-4" />
-                </Button>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {pageLeads.map((lead) => {
+                        const checked = draftLeadIds.includes(Number(lead.id));
+                        const leadDate = lead.enquiryDate ? formatDate(lead.enquiryDate) : "—";
+                        return (
+                          <tr
+                            key={lead.id}
+                            onClick={() => toggleLead(Number(lead.id))}
+                            className={`cursor-pointer transition-colors ${checked ? "bg-brand/5" : "hover:bg-muted/30"}`}
+                          >
+                            <td className="px-3 py-2.5" onClick={(event) => event.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleLead(Number(lead.id))}
+                                aria-label={`Select ${lead.contactName || lead.companyName || `lead ${lead.srNo}`}`}
+                                className="size-4 rounded border-input accent-[#2f80ed]"
+                              />
+                            </td>
+                            <td className="px-3 py-2.5 font-medium">{lead.companyName || `Enquiry #${lead.srNo}`}</td>
+                            <td className="px-3 py-2.5">{lead.contactName || "—"}</td>
+                            <td className="px-3 py-2.5 text-muted-foreground">{lead.contactEmail || "No email"}</td>
+                            <td className="px-3 py-2.5 text-muted-foreground">{lead.categoryName || "—"}</td>
+                            <td className="px-3 py-2.5 capitalize">{lead.status}</td>
+                            <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-muted-foreground">{leadDate}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
               </div>
-            </div>
-          )}
 
-          <div className="mt-6 flex justify-end gap-3">
-            <Button type="button" variant="outline" onClick={() => setFormOpen(false)} className="h-11 px-6">
-              Cancel
-            </Button>
-            <Button type="submit" disabled={createMutation.isPending || editMutation.isPending || !draftLeadIds.length} className="h-11 px-6">
-              {editMutation.isPending ? "Saving..." : createMutation.isPending ? "Creating..." : editingCampaign ? `Save Campaign (${draftLeadIds.length} leads)` : `Start Campaign (${draftLeadIds.length} leads)`}
-            </Button>
+              {filteredLeads.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Showing {currentLeadPage * LEAD_PICKER_PAGE_SIZE + 1}–
+                    {Math.min((currentLeadPage + 1) * LEAD_PICKER_PAGE_SIZE, filteredLeads.length)} of {filteredLeads.length}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      onClick={() => setLeadPage((page) => Math.max(0, page - 1))}
+                      disabled={currentLeadPage === 0}
+                      aria-label="Previous lead page"
+                    >
+                      <ChevronLeft className="size-4" />
+                    </Button>
+                    <span>Page {currentLeadPage + 1} of {pageCount}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      onClick={() => setLeadPage((page) => Math.min(pageCount - 1, page + 1))}
+                      disabled={currentLeadPage >= pageCount - 1}
+                      aria-label="Next lead page"
+                    >
+                      <ChevronRight className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Sticky footer */}
+          <div className="flex items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3">
+            <span className="hidden text-xs text-muted-foreground sm:block">
+              {draftLeadIds.length
+                ? `${draftLeadIds.length} lead${draftLeadIds.length === 1 ? "" : "s"} will be enrolled`
+                : "Select at least one lead to continue"}
+            </span>
+            <div className="ml-auto flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setFormOpen(false);
+                  setEditingCampaign(null);
+                }}
+                className="h-10 px-5"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={createMutation.isPending || editMutation.isPending || !draftLeadIds.length}
+                className="h-10 px-5"
+              >
+                {editMutation.isPending
+                  ? "Saving…"
+                  : createMutation.isPending
+                    ? "Creating…"
+                    : editingCampaign
+                      ? `Save campaign (${draftLeadIds.length})`
+                      : `Start campaign (${draftLeadIds.length})`}
+              </Button>
+            </div>
           </div>
         </form>
       </Modal>
 
+      {/* ───────────────── Send campaign email ───────────────── */}
       <Modal
         open={Boolean(sendingCampaign)}
         onClose={() => {
@@ -1134,6 +1242,7 @@ function CampaignsPage() {
         </form>
       </Modal>
 
+      {/* ───────────────── Enrolled leads ───────────────── */}
       <Modal
         open={Boolean(selectedCampaign)}
         onClose={() => {
@@ -1153,71 +1262,71 @@ function CampaignsPage() {
             <EmptyState title="No leads assigned" />
           ) : (
             <>
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <span className="text-sm text-muted-foreground">{visibleCampaignLeads.length} recipients</span>
-              <select
-                aria-label="Filter campaign recipients by subscription status"
-                value={recipientFilter}
-                onChange={(event) => setRecipientFilter(event.target.value as typeof recipientFilter)}
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="all">All subscription statuses</option>
-                <option value="subscribed">Subscribed</option>
-                <option value="unsubscribed">Unsubscribed</option>
-              </select>
-            </div>
-            <div className="overflow-x-auto rounded-md border border-line">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Lead</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Step</TableHead>
-                    <TableHead>Next send (estimated)</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleCampaignLeads.map((campaignLead) => {
-                    const lead: Lead | undefined = leadById.get(campaignLead.leadId);
-                    const status = campaignLead.completed ? "completed" : campaignLead.replied ? "replied" : campaignLead.unsubscribed ? "unsubscribed" : "active";
-                    const nextStepDueAt = selectedCampaign
-                      ? getNextStepDueAt(
-                        selectedCampaign,
-                        campaignLead,
-                        sequenceById.get(selectedCampaign.sequenceId),
-                      )
-                      : null;
-                    return (
-                      <TableRow key={campaignLead.leadId}>
-                        <TableCell className="font-medium">{lead ? `Enquiry #${lead.srNo} · ${lead.enquiryFor}` : "Unknown enquiry"}</TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">{campaignLead.email || "—"}</TableCell>
-                        <TableCell className="font-mono text-xs">{campaignLead.currentStep}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                          {nextStepDueAt ? (
-                            <div className="flex flex-col">
-                              <span>{formatDateTime(nextStepDueAt)}</span>
-                              <span>{formatTimeRemaining(nextStepDueAt, clockNow)}</span>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <span className="text-sm text-muted-foreground">{visibleCampaignLeads.length} recipients</span>
+                <select
+                  aria-label="Filter campaign recipients by subscription status"
+                  value={recipientFilter}
+                  onChange={(event) => setRecipientFilter(event.target.value as typeof recipientFilter)}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="all">All subscription statuses</option>
+                  <option value="subscribed">Subscribed</option>
+                  <option value="unsubscribed">Unsubscribed</option>
+                </select>
+              </div>
+              <div className="overflow-x-auto rounded-md border border-line">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Lead</TableHead>
+                      <TableHead>Email</TableHead>
+                      <TableHead>Step</TableHead>
+                      <TableHead>Next send (estimated)</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {visibleCampaignLeads.map((campaignLead) => {
+                      const lead: Lead | undefined = leadById.get(campaignLead.leadId);
+                      const status = campaignLead.completed ? "completed" : campaignLead.replied ? "replied" : campaignLead.unsubscribed ? "unsubscribed" : "active";
+                      const nextStepDueAt = selectedCampaign
+                        ? getNextStepDueAt(
+                          selectedCampaign,
+                          campaignLead,
+                          sequenceById.get(selectedCampaign.sequenceId),
+                        )
+                        : null;
+                      return (
+                        <TableRow key={campaignLead.leadId}>
+                          <TableCell className="font-medium">{lead ? `Enquiry #${lead.srNo} · ${lead.enquiryFor}` : "Unknown enquiry"}</TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">{campaignLead.email || "—"}</TableCell>
+                          <TableCell className="font-mono text-xs">{campaignLead.currentStep}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                            {nextStepDueAt ? (
+                              <div className="flex flex-col">
+                                <span>{formatDateTime(nextStepDueAt)}</span>
+                                <span>{formatTimeRemaining(nextStepDueAt, clockNow)}</span>
+                              </div>
+                            ) : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col items-start gap-1">
+                              <StatusBadge status={status} />
+                              <span className="text-xs text-muted-foreground">
+                                {campaignLead.unsubscribed ? "Unsubscribed" : "Subscribed"}
+                              </span>
                             </div>
-                          ) : "—"}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col items-start gap-1">
-                            <StatusBadge status={status} />
-                            <span className="text-xs text-muted-foreground">
-                              {campaignLead.unsubscribed ? "Unsubscribed" : "Subscribed"}
-                            </span>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Estimated from the sequence delay; actual sending depends on campaign status and when the scheduler runs.
-            </p>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Estimated from the sequence delay; actual sending depends on campaign status and when the scheduler runs.
+              </p>
             </>
           )}
 
