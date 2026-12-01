@@ -32,6 +32,7 @@ import { Modal } from "@/components/common/Modal";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { formatDate, formatDateTime } from "@/lib/date-format";
 import { formatEmailFailureReason } from "@/lib/email-error";
+import { useAuth } from "@/lib/auth";
 import {
   createBatch,
   createTemplate,
@@ -39,6 +40,7 @@ import {
   cancelBatch,
   deleteBatch,
   getBatchLeads,
+  getAllBatchLeadIds,
   getBatches,
   getEmailLogs,
   getLeads,
@@ -183,6 +185,7 @@ function formatTimeRemaining(dueAt: Date, now: number): string {
 
 function CampaignsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const search = Route.useSearch();
   const [formOpen, setFormOpen] = useState(false);
@@ -190,6 +193,7 @@ function CampaignsPage() {
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [recipientFilter, setRecipientFilter] = useState<"all" | "subscribed" | "unsubscribed">("all");
+  const [campaignLeadsPage, setCampaignLeadsPage] = useState(1);
   const [toDelete, setToDelete] = useState<Campaign | null>(null);
   const [selectedCampaigns, setSelectedCampaigns] = useState<Campaign[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -248,7 +252,7 @@ function CampaignsPage() {
   }
 
   const campaignsQuery = useQuery({
-    queryKey: ["campaigns"],
+    queryKey: ["campaigns", user?.id],
     queryFn: getBatches,
     refetchInterval: (query) =>
       query.state.data?.some(
@@ -285,15 +289,24 @@ function CampaignsPage() {
     sendingCampaign?.categoryId,
   );
   const selectedLeadsQuery = useQuery({
-    queryKey: ["campaign-leads", selectedCampaign?.id],
-    queryFn: () => getBatchLeads(selectedCampaign!.id),
+    queryKey: ["campaign-leads", user?.id, selectedCampaign?.id, campaignLeadsPage, recipientFilter],
+    queryFn: () => getBatchLeads(selectedCampaign!.id, campaignLeadsPage, 25, recipientFilter === "all" ? undefined : recipientFilter === "unsubscribed"),
     enabled: Boolean(selectedCampaign),
-    refetchInterval:
-      selectedCampaignData?.status === "scheduled" || selectedCampaignData?.status === "sending"
-        ? 5_000
-        : false,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: (failureCount, error) => (error as Error & { status?: number }).status !== 429 && failureCount < 2,
+  });
+  const editingLeadIdsQuery = useQuery({
+    queryKey: ["campaign-lead-ids", user?.id, editingCampaign?.id],
+    queryFn: () => getAllBatchLeadIds(editingCampaign!.id),
+    enabled: formOpen && Boolean(editingCampaign),
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: (failureCount, error) => (error as Error & { status?: number }).status !== 429 && failureCount < 2,
   });
   const emailLogsQuery = useQuery({ queryKey: ["logs"], queryFn: getEmailLogs });
   useEffect(() => {
@@ -310,11 +323,11 @@ function CampaignsPage() {
     [emailLogsQuery.data, selectedCampaignData?.id],
   );
   const visibleCampaignLeads = useMemo(
-    () => (selectedLeadsQuery.data ?? []).filter((lead) =>
+    () => (selectedLeadsQuery.data?.results ?? []).filter((lead) =>
       recipientFilter === "all" ||
       (recipientFilter === "unsubscribed" ? lead.unsubscribed : !lead.unsubscribed),
     ),
-    [selectedLeadsQuery.data, recipientFilter],
+    [selectedLeadsQuery.data?.results, recipientFilter],
   );
 
   useEffect(() => {
@@ -476,7 +489,7 @@ function CampaignsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["campaigns"] }),
         queryClient.invalidateQueries({ queryKey: ["logs"] }),
-        queryClient.invalidateQueries({ queryKey: ["campaign-leads", variables.campaign.id] }),
+        queryClient.invalidateQueries({ queryKey: ["campaign-leads"] }),
       ]);
       setSendingCampaign(null);
       if (result.failed) {
@@ -569,7 +582,7 @@ function CampaignsPage() {
       header: "Leads",
       filterable: false,
       sortable: false,
-      cell: (campaign) => <span className="font-mono text-xs">{campaign.leadIds.length.toLocaleString()}</span>,
+      cell: (campaign) => <span className="font-mono text-xs">{campaign.leadCount.toLocaleString()}</span>,
     },
     {
       key: "status",
@@ -599,7 +612,7 @@ function CampaignsPage() {
       headerClassName: "text-right",
       cell: (campaign) => (
         <div className="flex justify-end gap-1">
-          <Button variant="ghost" size="icon" className="size-8" title="View campaign leads" aria-label="View campaign leads" onClick={() => setSelectedCampaign(campaign)}>
+          <Button variant="ghost" size="icon" className="size-8" title="View campaign leads" aria-label="View campaign leads" onClick={() => { setCampaignLeadsPage(1); setSelectedCampaign(campaign); }}>
             <Eye />
           </Button>
           {["draft", "scheduled"].includes(campaign.status) && (
@@ -696,7 +709,7 @@ function CampaignsPage() {
       setDraftCategoryId(editingCampaign.categoryId);
       setDraftSequenceId(editingCampaign.sequenceId);
       setDraftTemplateId("");
-      setDraftLeadIds(editingCampaign.leadIds.map((leadId) => Number(leadId)));
+      setDraftLeadIds([]);
       setDraftScheduleType(editingCampaign.status === "scheduled" ? "at" : "now");
       setDraftScheduledFor(toDateTimeLocal(editingCampaign.scheduledAt));
     } else {
@@ -718,6 +731,11 @@ function CampaignsPage() {
     setShowCategoryCreator(false);
     setCategoryNameDraft("");
   }, [formOpen, editingCampaign]);
+
+  useEffect(() => {
+    if (!formOpen || !editingCampaign || !editingLeadIdsQuery.data) return;
+    setDraftLeadIds(editingLeadIdsQuery.data.map((leadId) => Number(leadId)));
+  }, [formOpen, editingCampaign?.id, editingLeadIdsQuery.data]);
 
   useEffect(() => {
     setLeadPage(0);
@@ -1274,7 +1292,7 @@ function CampaignsPage() {
               </Button>
               <Button
                 type="submit"
-                disabled={createMutation.isPending || editMutation.isPending || !draftLeadIds.length}
+                disabled={createMutation.isPending || editMutation.isPending || !draftLeadIds.length || Boolean(editingCampaign && editingLeadIdsQuery.isLoading)}
                 className="h-10 px-5"
               >
                 {editMutation.isPending
@@ -1484,23 +1502,34 @@ function CampaignsPage() {
           {selectedLeadsQuery.isLoading ? (
             <p className="py-8 text-center text-sm text-muted-foreground">Loading enrolled leads…</p>
           ) : selectedLeadsQuery.isError ? (
-            <p className="py-8 text-center text-sm text-destructive">{selectedLeadsQuery.error.message}</p>
-          ) : !selectedLeadsQuery.data?.length ? (
+            <div className="py-8 text-center text-sm text-destructive">
+              <p>{selectedLeadsQuery.error.message}</p>
+              <Button className="mt-3" variant="outline" onClick={() => void selectedLeadsQuery.refetch()}>Try again</Button>
+            </div>
+          ) : !selectedLeadsQuery.data?.results.length ? (
             <EmptyState title="No leads assigned" />
           ) : (
             <>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <span className="text-sm text-muted-foreground">{visibleCampaignLeads.length} recipients</span>
+                <span className="text-sm text-muted-foreground">{selectedLeadsQuery.data.count} recipients</span>
+                <Button variant="outline" size="sm" onClick={() => void selectedLeadsQuery.refetch()} disabled={selectedLeadsQuery.isFetching}>
+                  <RefreshCw className="mr-2 size-3" /> Refresh
+                </Button>
                 <select
                   aria-label="Filter campaign recipients by subscription status"
                   value={recipientFilter}
-                  onChange={(event) => setRecipientFilter(event.target.value as typeof recipientFilter)}
+                  onChange={(event) => { setCampaignLeadsPage(1); setRecipientFilter(event.target.value as typeof recipientFilter); }}
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                 >
                   <option value="all">All subscription statuses</option>
                   <option value="subscribed">Subscribed</option>
                   <option value="unsubscribed">Unsubscribed</option>
                 </select>
+              </div>
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <Button variant="outline" size="sm" disabled={campaignLeadsPage <= 1} onClick={() => setCampaignLeadsPage((page) => page - 1)}>Previous</Button>
+                <span className="text-xs text-muted-foreground">Page {campaignLeadsPage} of {Math.max(1, Math.ceil(selectedLeadsQuery.data.count / 25))}</span>
+                <Button variant="outline" size="sm" disabled={campaignLeadsPage * 25 >= selectedLeadsQuery.data.count} onClick={() => setCampaignLeadsPage((page) => page + 1)}>Next</Button>
               </div>
               <div className="overflow-x-auto rounded-md border border-line">
                 <Table>
