@@ -93,6 +93,7 @@ export interface Lead {
   companyCountry: string;
   companyGstNumber: string;
   companyDetails: string;
+  personalDetail: string;
   categoryId: number | null;
   categoryName: string;
   contactId: number | null;
@@ -100,6 +101,7 @@ export interface Lead {
   contactDesignation: string;
   contactMobile: string;
   contactEmail: string;
+  customFields: Record<string, string>;
   source: string;
   status: LeadStatus;
   followupDate: string | null;
@@ -119,6 +121,7 @@ export interface LeadInput {
   contact_name: string;
   contact_designation: string;
   company_details: string;
+  personal_detail: string;
   contact_mobile: string;
   contact_email: string;
   enquiry_for: string;
@@ -128,6 +131,7 @@ export interface LeadInput {
   followup_date: string | null;
   followup_remarks: string;
   category: number | null;
+  custom_fields: Record<string, string>;
 }
 
 export interface LeadCategory {
@@ -360,8 +364,10 @@ interface ApiLead {
   contact_name: string;
   contact_designation: string;
   company_details: string;
+  personal_detail: string;
   contact_mobile: string;
   contact_email: string;
+  custom_fields: Record<string, string>;
   enquiry_for: "LEAD" | "CLIENT";
   enquiry_date: string;
   source: string;
@@ -387,6 +393,21 @@ interface ApiTemplate {
   wa_template_name: string;
   wa_language: string;
   wa_status: string;
+  created_at: string;
+}
+
+export interface CustomLeadField {
+  id: string;
+  name: string;
+  key: string;
+  includeInLeadForm: boolean;
+}
+
+interface ApiCustomLeadField {
+  id: number;
+  name: string;
+  key: string;
+  include_in_lead_form: boolean;
   created_at: string;
 }
 
@@ -657,8 +678,10 @@ function mapLead(lead: ApiLead): Lead {
     contactName: lead.contact_name,
     contactDesignation: lead.contact_designation,
     companyDetails: lead.company_details,
+    personalDetail: lead.personal_detail,
     contactMobile: lead.contact_mobile,
     contactEmail: lead.contact_email,
+    customFields: lead.custom_fields ?? {},
     source: lead.source,
     status: lead.status.toLowerCase() as LeadStatus,
     followupDate: lead.followup_date,
@@ -707,6 +730,37 @@ export async function getLeadOptions(): Promise<LeadOptionsResponse> {
 
 export function getLeadCategories(): Promise<LeadCategory[]> {
   return request<LeadCategory[]>("/lead-categories/");
+}
+
+export async function getCustomLeadFields(): Promise<CustomLeadField[]> {
+  const fields = await request<ApiCustomLeadField[]>("/custom-lead-fields/");
+  return fields.map((field) => ({
+    id: String(field.id),
+    name: field.name,
+    key: field.key,
+    includeInLeadForm: field.include_in_lead_form,
+  }));
+}
+
+export async function createCustomLeadField(data: { name: string; includeInLeadForm: boolean }): Promise<CustomLeadField> {
+  const field = await request<ApiCustomLeadField>("/custom-lead-fields/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: data.name, include_in_lead_form: data.includeInLeadForm }),
+  });
+  return { id: String(field.id), name: field.name, key: field.key, includeInLeadForm: field.include_in_lead_form };
+}
+
+export async function updateCustomLeadField(id: string, data: { name: string; includeInLeadForm: boolean }): Promise<CustomLeadField> {
+  const field = await request<ApiCustomLeadField>(`/custom-lead-fields/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify({ name: data.name, include_in_lead_form: data.includeInLeadForm }),
+  });
+  return { id: String(field.id), name: field.name, key: field.key, includeInLeadForm: field.include_in_lead_form };
+}
+
+export async function deleteCustomLeadField(id: string): Promise<void> {
+  await request<void>(`/custom-lead-fields/${id}/`, { method: "DELETE" });
 }
 
 export function createLeadCategory(name: string): Promise<LeadCategory> {

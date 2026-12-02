@@ -308,7 +308,13 @@ function CampaignsPage() {
     refetchOnReconnect: false,
     retry: (failureCount, error) => (error as Error & { status?: number }).status !== 429 && failureCount < 2,
   });
-  const emailLogsQuery = useQuery({ queryKey: ["logs"], queryFn: getEmailLogs });
+  const emailLogsQuery = useQuery({
+    queryKey: ["logs"],
+    queryFn: getEmailLogs,
+    refetchInterval: selectedCampaignData?.status === "sending" ? 5_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+  });
   useEffect(() => {
     if (!selectedCampaign) return;
 

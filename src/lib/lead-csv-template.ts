@@ -9,6 +9,7 @@ const CSV_TEMPLATE_HEADERS = [
   "contact_name",
   "contact_designation",
   "company_details",
+  "personal_detail",
   "contact_mobile",
   "contact_email",
   "category",
@@ -27,6 +28,7 @@ const CSV_TEMPLATE_ROWS = [
     "Aarav Mehta",
     "Purchase Manager",
     "Main point of contact",
+    "Interested in product updates",
     "",
     "aarav.mehta@example.com",
     "Doctor",
@@ -43,6 +45,7 @@ const CSV_TEMPLATE_ROWS = [
     "Diya Sharma",
     "Operations Manager",
     "Coordinates purchasing and operations",
+    "Prefers email communication",
     "",
     "diya.sharma@example.com",
     "Operations",
@@ -59,6 +62,7 @@ const CSV_TEMPLATE_ROWS = [
     "Kabir Patel",
     "Business Owner",
     "",
+    "Follow up after the trade show",
     "",
     "kabir.patel@example.com",
     "Doctor",
@@ -127,9 +131,10 @@ function zip(files: Array<[string, string]>): Blob {
   return new Blob(parts, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-export async function downloadLeadCsvTemplate(): Promise<void> {
-  const rows = [CSV_TEMPLATE_HEADERS, ...CSV_TEMPLATE_ROWS];
-  const widths = [24, 30, 18, 20, 12, 18, 22, 22, 24, 38, 18, 32, 18, 14];
+export async function downloadLeadCsvTemplate(customFields: Array<{ key: string }> = []): Promise<void> {
+  const headers = [...CSV_TEMPLATE_HEADERS, ...customFields.map((field) => field.key)];
+  const rows = [headers, ...CSV_TEMPLATE_ROWS.map((row) => [...row, ...customFields.map(() => "")])];
+  const widths = [24, 30, 18, 20, 12, 18, 22, 22, 24, 38, 34, 18, 32, 18, 14, ...customFields.map(() => 30)];
   const columns = widths.map((width, index) => `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join("");
   const sheetRows = rows.map((row, rowIndex) => {
     const cells = row.map((value, columnIndex) => {
@@ -139,7 +144,8 @@ export async function downloadLeadCsvTemplate(): Promise<void> {
     }).join("");
     return `<row r="${rowIndex + 1}">${cells}</row>`;
   }).join("");
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:N${rows.length}"/></worksheet>`;
+  const lastColumn = columnName(headers.length - 1);
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${lastColumn}${rows.length}"/></worksheet>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Leads" sheetId="1" r:id="rId1"/></sheets></workbook>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`;
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;

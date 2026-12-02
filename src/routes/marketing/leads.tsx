@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ChevronDown, Download, Pencil, Plus, Trash2, Upload } from "lucide-react";
-import { bulkUpdateLeads, deleteLead, getLeadCategories, getLeads, importLeads, updateLeadStatus, type Lead, type LeadStatus, type LeadInput } from "../../lib/api";
+import { bulkUpdateLeads, deleteLead, getCustomLeadFields, getLeadCategories, getLeads, importLeads, updateLeadStatus, type Lead, type LeadStatus, type LeadInput } from "../../lib/api";
 import { downloadLeadCsvTemplate } from "../../lib/lead-csv-template";
 import { DataTable, type Column } from "../../components/common/DataTable";
 import { Modal } from "../../components/common/Modal";
@@ -102,6 +102,7 @@ function LeadsPage() {
     queryFn: getLeads,
     refetchInterval: 30_000,
   });
+  const customLeadFieldsQuery = useQuery({ queryKey: ["custom-lead-fields"], queryFn: getCustomLeadFields });
   const [status, setStatus] = useState("all");
   const [source, setSource] = useState("all");
   const [importOpen, setImportOpen] = useState(false);
@@ -116,6 +117,7 @@ function LeadsPage() {
     company_name: "",
     contact_name: "",
     contact_designation: "",
+    personal_detail: "",
     company_details: "",
     contact_mobile: "",
     contact_email: "",
@@ -257,6 +259,7 @@ function LeadsPage() {
     ["category", "Category", "category"],
   ];
   const additionalBulkFields = [
+    ["personal_detail", "Personal detail", "textarea"],
     ["company_address", "Company address", "text"],
     ["company_city", "City", "text"],
     ["company_state", "State", "text"],
@@ -401,7 +404,7 @@ function LeadsPage() {
           <button
             type="button"
             onClick={() => {
-              void downloadLeadCsvTemplate()
+              void downloadLeadCsvTemplate((customLeadFieldsQuery.data ?? []).filter((field) => field.includeInLeadForm))
                 .then(() => {
                   toast.success("Lead import template downloaded.");
                 })

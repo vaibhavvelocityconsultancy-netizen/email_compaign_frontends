@@ -16,8 +16,13 @@ import {
   type EmailSignature,
   getLeadCategories,
   createLeadCategory,
+  getCustomLeadFields,
+  createCustomLeadField,
+  updateCustomLeadField,
+  deleteCustomLeadField,
   type MessageTemplate,
   type Channel,
+  type CustomLeadField,
 } from "../../lib/api";
 import { Modal } from "../../components/common/Modal";
 import { ConfirmDialog } from "../../components/common/ConfirmDialog";
@@ -45,7 +50,7 @@ const CHANNEL_OPTIONS = [
   { value: "whatsapp", label: "WhatsApp" },
 ];
 
-const EMAIL_VARIABLES = ["name", "First Name", "company_name", "company_details", "city", "state", "country", "enquiry_for", "enquiry_date", "product_name", "your_name"];
+const EMAIL_VARIABLES = ["name", "First Name", "company_name", "company_details", "personal_detail", "city", "state", "country", "enquiry_for", "enquiry_date", "product_name", "your_name"];
 const WHATSAPP_VARIABLES = ["name", "first name", "company_name", "city", "state", "country", "enquiry_for", "product_name", "your_name", "1", "2", "3", "4"];
 
 const normalizeVariableName = (name: string) => name.trim().toLowerCase().replace(/[\s_-]+/g, "");
@@ -64,8 +69,8 @@ function editDistance(left: string, right: string): number {
   return row[right.length];
 }
 
-function correctedVariable(name: string, channel: Channel): string | undefined {
-  const variables = channel === "email" ? EMAIL_VARIABLES : WHATSAPP_VARIABLES;
+function correctedVariable(name: string, channel: Channel, customVariables: string[] = []): string | undefined {
+  const variables = channel === "email" ? [...EMAIL_VARIABLES, ...customVariables] : WHATSAPP_VARIABLES;
   const normalized = normalizeVariableName(name);
   const exact = variables.find((variable) => normalizeVariableName(variable) === normalized);
   if (exact) return exact;
@@ -77,14 +82,14 @@ function correctedVariable(name: string, channel: Channel): string | undefined {
   return closeMatches[0].variable;
 }
 
-function normalizeTemplateVariables(body: string, channel: Channel): string {
+function normalizeTemplateVariables(body: string, channel: Channel, customVariables: string[] = []): string {
   return body.replace(/{{\s*([^{}]+?)\s*}}/g, (placeholder, variable: string) => {
-    const corrected = correctedVariable(variable, channel);
+    const corrected = correctedVariable(variable, channel, customVariables);
     return corrected ? `{{${corrected}}}` : placeholder;
   });
 }
 
-const templateSchema = z
+const makeTemplateSchema = (customVariables: string[]) => z
   .object({
     channel: z.enum(["email", "whatsapp"]),
     name: z.string().trim().min(1, "Name is required"),
@@ -107,9 +112,9 @@ const templateSchema = z
     }
     const unknownVariables = Array.from(v.body.matchAll(/{{\s*([^{}]+?)\s*}}/g))
       .map((match) => match[1].trim())
-      .filter((variable) => !correctedVariable(variable, v.channel));
+      .filter((variable) => !correctedVariable(variable, v.channel, customVariables));
     if (unknownVariables.length) {
-      const supported = (v.channel === "email" ? EMAIL_VARIABLES : WHATSAPP_VARIABLES)
+      const supported = (v.channel === "email" ? [...EMAIL_VARIABLES, ...customVariables] : WHATSAPP_VARIABLES)
         .map((variable) => `{{${variable}}}`)
         .join(", ");
       ctx.addIssue({
@@ -120,7 +125,7 @@ const templateSchema = z
     }
   });
 
-type TemplateFormValues = z.infer<typeof templateSchema>;
+type TemplateFormValues = z.infer<ReturnType<typeof makeTemplateSchema>>;
 
 // File fields hold an array: saved attachments (objects with id) + newly picked File objects
 const pickNewFile = (value: unknown): File | undefined =>
@@ -171,8 +176,10 @@ function TemplatesPage() {
   const { data, isLoading } = useQuery({ queryKey: ["templates"], queryFn: getTemplates });
   const { data: categories = [] } = useQuery({ queryKey: ["lead-categories"], queryFn: getLeadCategories });
   const { data: signatures = [] } = useQuery({ queryKey: ["email-signatures"], queryFn: getEmailSignatures });
+  const { data: customVariables = [] } = useQuery({ queryKey: ["custom-lead-fields"], queryFn: getCustomLeadFields });
 
   const [tab, setTab] = useState<Channel>("email");
+  const [showVariables, setShowVariables] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<MessageTemplate | null>(null);
   const [preview, setPreview] = useState<MessageTemplate | null>(null);
@@ -186,8 +193,15 @@ function TemplatesPage() {
   const [signatureLogo, setSignatureLogo] = useState<File | undefined>();
   const [signatureIsDefault, setSignatureIsDefault] = useState(false);
   const [signatureToDelete, setSignatureToDelete] = useState<EmailSignature | null>(null);
+  const [customVariableOpen, setCustomVariableOpen] = useState(false);
+  const [customVariableName, setCustomVariableName] = useState("");
+  const [includeVariableInLeadForm, setIncludeVariableInLeadForm] = useState(true);
+  const [editingCustomVariable, setEditingCustomVariable] = useState<CustomLeadField | null>(null);
+  const [customVariableToDelete, setCustomVariableToDelete] = useState<CustomLeadField | null>(null);
 
   const all = data ?? [];
+  const customVariableKeys = customVariables.map((variable) => variable.key);
+  const emailVariableDescription = `Supported variables: ${[...EMAIL_VARIABLES.map((variable) => `{{${variable}}}`), ...customVariableKeys.map((key) => `{{${key}}}`)].join(", ")}. Common spelling, case, spaces, and underscores are corrected automatically.`;
   const filtered = useMemo(() => all.filter((t) => (t.channel ?? "email") === tab), [all, tab]);
   const counts = useMemo(
     () => ({
@@ -200,6 +214,42 @@ function TemplatesPage() {
   const openCreate = () => {
     setEditing(null);
     setFormOpen(true);
+  };
+
+  const customVariableSave = useMutation({
+    mutationFn: () => {
+      const values = { name: customVariableName.trim(), includeInLeadForm: includeVariableInLeadForm };
+      return editingCustomVariable
+        ? updateCustomLeadField(editingCustomVariable.id, values)
+        : createCustomLeadField(values);
+    },
+    onSuccess: async (variable: CustomLeadField) => {
+      await qc.invalidateQueries({ queryKey: ["custom-lead-fields"] });
+      setCustomVariableName("");
+      setIncludeVariableInLeadForm(true);
+      const wasEditing = Boolean(editingCustomVariable);
+      setEditingCustomVariable(null);
+      setCustomVariableOpen(false);
+      toast.success(wasEditing ? `${variable.name} updated.` : `{{${variable.key}}} is ready to use in email templates.`);
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not create variable"),
+  });
+
+  const customVariableRemove = useMutation({
+    mutationFn: (variable: CustomLeadField) => deleteCustomLeadField(variable.id),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["custom-lead-fields"] });
+      setCustomVariableToDelete(null);
+      toast.success("Custom variable deleted.");
+    },
+    onError: (error: Error) => toast.error(error.message || "Could not delete variable"),
+  });
+
+  const startCustomVariableEdit = (variable?: CustomLeadField) => {
+    setEditingCustomVariable(variable ?? null);
+    setCustomVariableName(variable?.name ?? "");
+    setIncludeVariableInLeadForm(variable?.includeInLeadForm ?? true);
+    setCustomVariableOpen(true);
   };
 
   const openEdit = useCallback((t: MessageTemplate) => {
@@ -415,8 +465,10 @@ function TemplatesPage() {
       },
 
       {
-        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{First Name}}, {{company_name}}, {{company_details}}, {{city}}, {{state}}, {{country}}, {{enquiry_for}}, {{enquiry_date}}, {{product_name}}, {{your_name}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
+        ...fieldPresets.textarea("body", "Body", { required: true, rows: 7, placeholder: "Hi {{name}}, …", description: "Supported variables: {{name}}, {{First Name}}, {{company_name}}, {{company_details}}, {{personal_detail}}, {{city}}, {{state}}, {{country}}, {{enquiry_for}}, {{enquiry_date}}, {{product_name}}, {{your_name}}. Common spelling, case, spaces, and underscores are corrected automatically." }),
         type: "rich-text",
+        headerActions: <Button type="button" size="sm" variant="ghost" className="h-7 px-2" onClick={() => startCustomVariableEdit()}><Plus className="size-3.5" /> Add variable</Button>,
+        description: emailVariableDescription,
         hidden: hideForWhatsApp,
       },
       {
@@ -451,7 +503,7 @@ function TemplatesPage() {
         hidden: hideForWhatsApp,
       },
     ],
-    [categories, editing, signatures, tab],
+    [categories, customVariables, editing, signatures, tab],
   );
 
   const defaultValues = useMemo<Partial<TemplateFormValues>>(
@@ -494,18 +546,49 @@ function TemplatesPage() {
       </div>
 
       <Tabs
-        value={tab}
-        onValueChange={(v) => setTab(v as Channel)}
+        value={showVariables ? "variables" : tab}
+        onValueChange={(value) => {
+          if (value === "variables") setShowVariables(true);
+          else {
+            setShowVariables(false);
+            setTab(value as Channel);
+          }
+        }}
         className="rise"
         style={{ animationDelay: "40ms" }}
       >
         <TabsList>
           <TabsTrigger value="email">Email ({counts.email})</TabsTrigger>
           <TabsTrigger value="whatsapp">WhatsApp ({counts.whatsapp})</TabsTrigger>
+          <TabsTrigger value="variables">Custom Variables</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      <div className="rise" style={{ animationDelay: "80ms" }}>
+      {showVariables ? (
+        <section className="rise space-y-4 rounded-xl border border-line bg-card/60 p-5 shadow-sm" style={{ animationDelay: "80ms" }}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-semibold">Custom email variables</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Create variables for personalized email content. Lead form and import columns are included by default.</p>
+            </div>
+            <Button onClick={() => startCustomVariableEdit()}><Plus className="size-4" /> Create variable</Button>
+          </div>
+          {customVariables.length ? (
+            <div className="divide-y divide-line rounded-lg border border-line">
+              {customVariables.map((variable) => (
+                <div key={variable.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                  <div><div className="font-medium">{variable.name}</div><code className="text-xs text-muted-foreground">{"{{" + variable.key + "}}"}</code></div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-muted-foreground">{variable.includeInLeadForm ? "Lead form + import" : "Email templates only"}</span>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => startCustomVariableEdit(variable)} aria-label={`Edit ${variable.name}`}><Pencil className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => setCustomVariableToDelete(variable)} aria-label={`Delete ${variable.name}`}><Trash2 className="size-4 text-destructive" /></Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : <p className="rounded-lg border border-dashed border-line p-5 text-sm text-muted-foreground">No custom variables yet.</p>}
+        </section>
+      ) : <div className="rise" style={{ animationDelay: "80ms" }}>
         <DataTable<MessageTemplate>
           key={tab} // remount so search/filters/columns reset per tab
           data={filtered}
@@ -540,21 +623,38 @@ function TemplatesPage() {
             </div>
           )}
         />
-      </div>
+      </div>}
 
       <EntityForm<TemplateFormValues>
         open={formOpen}
         onOpenChange={setFormOpen}
         title={editing ? "Edit Template" : "Create Template"}
         fields={fields}
-        schema={templateSchema}
+        schema={makeTemplateSchema(customVariableKeys)}
         defaultValues={defaultValues}
         isEdit={!!editing}
         isLoading={save.isPending}
         submitLabel="Save Template"
         size="lg"
-        onSubmit={(values) => save.mutate({ ...values, body: normalizeTemplateVariables(values.body, values.channel) })}
+        onSubmit={(values) => save.mutate({ ...values, body: normalizeTemplateVariables(values.body, values.channel, customVariableKeys) })}
       />
+
+      <Modal open={customVariableOpen} onClose={() => { setCustomVariableOpen(false); setEditingCustomVariable(null); }} title={editingCustomVariable ? "Edit custom variable" : "Create custom variable"} eyebrow="EMAIL PERSONALIZATION">
+        <form className="space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); if (customVariableName.trim()) customVariableSave.mutate(); }}>
+          <label className="grid gap-1.5 text-sm font-medium">Variable name
+            <input autoFocus value={customVariableName} onChange={(event) => setCustomVariableName(event.target.value)} placeholder="e.g. preferred_product" className="h-10 rounded-md border border-input bg-background px-3 text-sm" />
+            <span className="text-xs font-normal text-muted-foreground">Spaces and punctuation become underscores in the placeholder.{editingCustomVariable ? ` Existing templates keep using {{${editingCustomVariable.key}}}.` : ""}</span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={includeVariableInLeadForm} onChange={(event) => setIncludeVariableInLeadForm(event.target.checked)} className="mt-1" />
+            <span>Include in lead form, CSV/Excel import, and download template</span>
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => { setCustomVariableOpen(false); setEditingCustomVariable(null); }}>Cancel</Button>
+            <Button type="submit" disabled={!customVariableName.trim() || customVariableSave.isPending}>{customVariableSave.isPending ? "Saving…" : editingCustomVariable ? "Save changes" : "Create variable"}</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={categoryCreateOpen}
@@ -701,6 +801,14 @@ function TemplatesPage() {
         title="Delete template"
         message={`"${toDelete?.name}" will be removed permanently. Sequences using it will need a new template.`}
         loading={remove.isPending}
+      />
+      <ConfirmDialog
+        open={!!customVariableToDelete}
+        onClose={() => setCustomVariableToDelete(null)}
+        onConfirm={() => customVariableToDelete && customVariableRemove.mutate(customVariableToDelete)}
+        title="Delete custom variable"
+        message={`Remove ${customVariableToDelete?.name ?? "this variable"} from lead forms and future imports? Existing lead values and saved email templates remain.`}
+        loading={customVariableRemove.isPending}
       />
     </div>
   );

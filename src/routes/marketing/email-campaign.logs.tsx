@@ -33,9 +33,27 @@ type LogRow = {
 };
 
 function EmailLogsPage() {
-  const campaignsQuery = useQuery({ queryKey: ["campaigns"], queryFn: getBatches });
+  const campaignsQuery = useQuery({
+    queryKey: ["campaigns"],
+    queryFn: getBatches,
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (campaign) => campaign.status === "scheduled" || campaign.status === "sending",
+      )
+        ? 5_000
+        : false,
+    refetchIntervalInBackground: false,
+  });
   const leadsQuery = useQuery({ queryKey: ["leads"], queryFn: getLeads });
-  const logsQuery = useQuery({ queryKey: ["logs"], queryFn: getEmailLogs });
+  const logsQuery = useQuery({
+    queryKey: ["logs"],
+    queryFn: getEmailLogs,
+    refetchInterval: campaignsQuery.data?.some((campaign) => campaign.status === "sending")
+      ? 5_000
+      : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+  });
 
   const rows = useMemo<LogRow[]>(() => {
     const batchMap = new Map((campaignsQuery.data ?? []).map((campaign) => [campaign.id, campaign.name]));

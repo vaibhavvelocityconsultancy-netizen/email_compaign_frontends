@@ -11,6 +11,7 @@ import {
   updateLead,
   getLeadOptions,
   getLeadCategories,
+  getCustomLeadFields,
   createLeadCategory,
   type LeadChoiceOption,
   type LeadInput,
@@ -100,6 +101,8 @@ function emptyLead(): LeadFormValues {
     company_country: "India",
     company_gst_number: "",
     company_details: "",
+    personal_detail: "",
+    custom_fields: {},
     contact_name: "",
     contact_designation: "",
     contact_mobile: "",
@@ -255,6 +258,11 @@ function LeadFormPage() {
     queryFn: listCountries,
     staleTime: Infinity,
   });
+  const customLeadFieldsQuery = useQuery({
+    queryKey: ["custom-lead-fields"],
+    queryFn: getCustomLeadFields,
+  });
+  const customLeadFields = (customLeadFieldsQuery.data ?? []).filter((field) => field.includeInLeadForm);
   const countryOptions = countriesQuery.data ?? [];
   const loadingCountries = countriesQuery.isLoading;
   const selectedCountry = countryOptions.find(
@@ -378,6 +386,8 @@ function LeadFormPage() {
         company_country: lead.companyCountry ?? "India",
         company_gst_number: lead.companyGstNumber ?? "",
         company_details: lead.companyDetails ?? "",
+        personal_detail: lead.personalDetail ?? "",
+        custom_fields: lead.customFields ?? {},
         contact_name: lead.contactName ?? "",
         contact_designation: lead.contactDesignation ?? "",
         contact_mobile: lead.contactMobile ?? "",
@@ -968,6 +978,27 @@ function LeadFormPage() {
                 className={controlClass}
               />
             </Field>
+            <Field label="Personal detail" className="sm:col-span-2">
+              <textarea
+                rows={3}
+                value={form.personal_detail}
+                onChange={(event) => update("personal_detail", event.target.value)}
+                className={`${controlClass} h-auto min-h-20 py-2`}
+              />
+            </Field>
+            {customLeadFields.map((field) => (
+              <Field key={field.id} label={field.name} className="sm:col-span-2">
+                <textarea
+                  rows={3}
+                  value={form.custom_fields[field.key] ?? ""}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    custom_fields: { ...current.custom_fields, [field.key]: event.target.value },
+                  }))}
+                  className={`${controlClass} h-auto min-h-20 py-2`}
+                />
+              </Field>
+            ))}
           </Group>
         </Section>
 
